@@ -67,7 +67,8 @@ async function fetchJson(url, tries) {
 async function loadInfo() {
   const j = await fetchJson('api/info', 4);
   state.info = j;
-  state.providers = j.providers || [];
+  state.allProviders = j.providers || [];
+  state.providers = (j.providers || []).filter((p) => p.available !== false);
   const sel = $('provider');
   sel.innerHTML = '';
   const ksel = $('keyProvider');
@@ -495,6 +496,12 @@ async function saveMember() {
   loadKeys();
 }
 
+function testBadge(entry) {
+  if (!entry || !entry.state) return '<span class="badge warn">متجربش</span>';
+  if (entry.state === 'ok') return '<span class="badge ok">متجرب ' + esc(entry.at || '') + '</span>';
+  return '<span class="badge bad">مرفوض</span>';
+}
+
 async function loadKeys() {
   const keys = readKeys();
   const tested = readTested();
@@ -503,11 +510,9 @@ async function loadKeys() {
   let any = false;
   for (const p of state.providers) {
     const list = keys[p.id] || [];
-    const t = tested[p.id];
     const head = document.createElement('div');
     head.className = 'key-row';
-    head.innerHTML = '<span><strong>' + esc(p.label) + '</strong> ' +
-      (t ? '<span class="badge">متجرب ' + esc(t) + '</span>' : '<span class="badge warn">متجربش</span>') +
+    head.innerHTML = '<span><strong>' + esc(p.label) + '</strong> ' + testBadge(tested[p.id]) +
       '</span><span class="small">' + (list.length ? list.length + ' مفتاح' : 'مفيش مفاتيح') + '</span>';
     box.appendChild(head);
     for (const k of list) {
@@ -581,15 +586,18 @@ async function testKey(provider, entry) {
       body: JSON.stringify({ key })
     });
     const j = await r.json();
+    const tested = readTested();
     if (j.ok) {
-      const tested = readTested();
-      tested[provider] = new Date().toLocaleDateString('ar-EG');
+      tested[provider] = { state: 'ok', at: new Date().toLocaleDateString('ar-EG') };
       writeTested(tested);
       $('keyStatus').textContent = 'المفتاح شغال — ' + j.voices + ' صوت متاح في ' + j.ms + ' مللي ثانية.';
       state.voices[provider] = null;
       loadKeys();
     } else {
+      tested[provider] = { state: 'fail', at: new Date().toLocaleDateString('ar-EG') };
+      writeTested(tested);
       $('keyStatus').textContent = 'المفتاح مش شغال: ' + (j.error || 'سبب غير معروف');
+      loadKeys();
     }
   } catch (e) {
     $('keyStatus').textContent = 'تعذر الاختبار: ' + e.message;
@@ -733,7 +741,7 @@ function numbersToWords() {
 function renderProviderHelp() {
   const box = $('providerHelp');
   box.innerHTML = '';
-  for (const p of state.providers) {
+  for (const p of (state.allProviders || state.providers)) {
     const d = document.createElement('div');
     d.className = 'help-row';
     d.innerHTML = '<strong>' + esc(p.label) + '</strong><div class="small">' + esc(p.note || '') + '</div>' +
