@@ -9,6 +9,7 @@ const texttools = require('./lib/texttools');
 const keystore = require('./lib/keystore');
 const { PROVIDERS, providerList, providerError } = require('./lib/providers');
 const pronounce = require('./lib/pronounce');
+const realism = require('./lib/realism');
 
 const ACCESS = (process.env.ACCESS_PATH || 'sawt').replace(/^\/+|\/+$/g, '');
 const MAX_CHARS = Number(process.env.MAX_CHARS || 1500);
@@ -79,9 +80,9 @@ function rateOk(ip) {
 
 /* ---------- short-lived wav store ---------- */
 const wavStore = new Map();
-function putWav(buf) {
+function putWav(buf, mime) {
   const id = crypto.randomBytes(9).toString('hex');
-  wavStore.set(id, { buf, at: Date.now() });
+  wavStore.set(id, { buf, mime: mime || 'audio/wav', at: Date.now() });
   return id;
 }
 setInterval(() => {
@@ -195,6 +196,7 @@ router.use(express.static(path.join(__dirname, 'public'), {
 
 router.get('/api/info', (req, res) => {
   res.json({
+    realism: realism.available(),
     maxChars: MAX_CHARS,
     chunkChars: CHUNK_CHARS,
     model: process.env.GEMINI_TTS_MODEL || 'gemini-3.8-flash-tts',
@@ -324,14 +326,31 @@ router.post('/api/tts', async (req, res) => {
       const mp3 = out.kind === 'wav' ? encoded.mp3 : out.audio;
       const seconds = encoded ? Math.round(encoded.seconds * 10) / 10 : null;
       const wavId = out.kind === 'wav' ? putWav(out.audio) : null;
+
+      let finalMp3 = mp3;
+      let originalId = null;
+      let loudness = null;
+      if (body.realism !== false && realism.available()) {
+        try {
+          const enh = await realism.enhance(out.kind === 'wav' ? out.audio : mp3, out.kind === 'wav' ? 'wav' : 'mp3');
+          originalId = putWav(mp3, 'audio/mpeg');
+          finalMp3 = enh.mp3;
+          loudness = await realism.measure(finalMp3, 'mp3');
+        } catch (e) {
+          finalMp3 = mp3;
+        }
+      }
+
       results.push({
         provider,
         voice,
         ok: true,
-        mp3: mp3.toString('base64'),
-        bytes: mp3.length,
+        mp3: finalMp3.toString('base64'),
+        bytes: finalMp3.length,
         seconds,
         wavId,
+        originalAudioId: originalId,
+        loudness,
         chunks: out.chunks,
         keyLabel: out.keyLabel,
         cached: Boolean(out.cached)
@@ -351,7 +370,13 @@ router.post('/api/tts', async (req, res) => {
 router.get('/api/audio/:id.wav', (req, res) => {
   const item = wavStore.get(req.params.id);
   if (!item) return res.status(404).type('text/plain').send('expired');
-  res.type('audio/wav').send(item.buf);
+  res.type(item.mime || 'audio/wav').send(item.buf);
+});
+
+router.get('/api/audio/:id.mp3', (req, res) => {
+  const item = wavStore.get(req.params.id);
+  if (!item) return res.status(404).type('text/plain').send('expired');
+  res.type(item.mime || 'audio/mpeg').send(item.buf);
 });
 
 router.post('/api/tashkeel', async (req, res) => {
