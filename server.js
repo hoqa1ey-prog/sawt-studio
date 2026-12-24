@@ -138,7 +138,12 @@ async function generate({ provider, voice, style, text }) {
 
 /* ---------- routes ---------- */
 const router = express.Router();
-router.use(express.static(path.join(__dirname, 'public'), { index: 'index.html', maxAge: '1h' }));
+router.use(express.static(path.join(__dirname, 'public'), {
+  index: 'index.html',
+  setHeaders: (res, filePath) => {
+    if (/\.(html|js|css)$/.test(filePath)) res.setHeader('Cache-Control', 'no-cache, must-revalidate');
+  }
+}));
 
 router.get('/api/info', (req, res) => {
   res.json({
