@@ -8,6 +8,7 @@ const audio = require('./lib/audio');
 const texttools = require('./lib/texttools');
 const keystore = require('./lib/keystore');
 const { PROVIDERS, providerList, providerError } = require('./lib/providers');
+const pronounce = require('./lib/pronounce');
 
 const ACCESS = (process.env.ACCESS_PATH || 'sawt').replace(/^\/+|\/+$/g, '');
 const MAX_CHARS = Number(process.env.MAX_CHARS || 1500);
@@ -17,6 +18,7 @@ const PORT = Number(process.env.PORT || 3000);
 const ENV_GEMINI = process.env.GEMINI_API_KEY || '';
 
 keystore.load();
+pronounce.load();
 
 /* ---------- keepalive: ping ourselves so the free instance stays warm ---------- */
 const SELF_URL = process.env.SELF_URL || '';
@@ -201,6 +203,28 @@ router.get('/api/info', (req, res) => {
   });
 });
 
+router.get('/api/pronunciation', (req, res) => {
+  res.json({ dictionary: pronounce.all(), builtin: Object.keys(pronounce.BUILTIN) });
+});
+
+router.post('/api/pronunciation', (req, res) => {
+  try {
+    const { word, replacement } = req.body || {};
+    res.json({ ok: true, custom: pronounce.add(word, replacement) });
+  } catch (e) {
+    res.status(400).json({ error: 'اكتب الكلمة والبديل' });
+  }
+});
+
+router.delete('/api/pronunciation/:word', (req, res) => {
+  res.json({ ok: true, custom: pronounce.remove(req.params.word) });
+});
+
+router.post('/api/pronunciation/preview', (req, res) => {
+  const text = String((req.body || {}).text || '');
+  res.json(pronounce.apply(text));
+});
+
 router.get('/api/keys', (req, res) => {
   const keys = keystore.listPublic();
   for (const list of Object.values(keys)) {
@@ -280,6 +304,8 @@ router.post('/api/tts', async (req, res) => {
   if (!text) return res.status(400).json({ error: 'اكتب النص الأول.' });
   if (text.length > MAX_CHARS) return res.status(400).json({ error: 'النص أطول من الحد (' + MAX_CHARS + ' حرف).' });
 
+  const applied = pronounce.apply(text);
+  const spoken = applied.text;
   const targets = Array.isArray(body.targets) && body.targets.length
     ? body.targets.slice(0, 4)
     : [{ provider: body.provider || 'gemini', voice: body.voice }];
@@ -293,7 +319,7 @@ router.post('/api/tts', async (req, res) => {
       continue;
     }
     try {
-      const out = await generate({ provider, voice, style, text, clientKey: t.key ? String(t.key) : '' });
+      const out = await generate({ provider, voice, style, text: spoken, clientKey: t.key ? String(t.key) : '' });
       const encoded = out.kind === 'wav' ? await audio.wavToMp3(out.audio) : null;
       const mp3 = out.kind === 'wav' ? encoded.mp3 : out.audio;
       const seconds = encoded ? Math.round(encoded.seconds * 10) / 10 : null;
@@ -317,7 +343,7 @@ router.post('/api/tts', async (req, res) => {
   }
 
   const anyOk = results.some((r) => r.ok);
-  const payload = { results, ms: Date.now() - started, chars: text.length };
+  const payload = { results, ms: Date.now() - started, chars: text.length, spoken, pronunciationApplied: applied.applied };
   if (results.length === 1 && results[0].ok) Object.assign(payload, results[0]);
   res.status(anyOk ? 200 : 502).json(payload);
 });
