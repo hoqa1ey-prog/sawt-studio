@@ -2,7 +2,7 @@
   "name": "sawt-studio",
   "version": "1.0.0",
   "private": true,
-  "description": "استوديو الصوت العربي للفريق - واجهة عربية لمحرك Gemini TTS",
+  "description": "استوديو الصوت — القانون على السبورة: أداة صوت الفريق بأكتر من مزود",
   "main": "server.js",
   "scripts": {
     "start": "node server.js"
