@@ -261,33 +261,33 @@ router.post('/api/tashkeel', async (req, res) => {
   const text = String((req.body || {}).text || '').trim();
   if (!text) return res.status(400).json({ error: 'اكتب النص الأول.' });
   if (text.length > 800) return res.status(400).json({ error: 'التشكيل للنصوص القصيرة (٨٠٠ حرف).' });
-  try {
-    const { out } = await withKeys('gemini', (k) => fetch('https://generativelanguage.googleapis.com/v1beta/interactions', {
-      method: 'POST',
-      headers: { 'x-goog-api-key': k.secret, 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        model: process.env.TEXT_MODEL || 'gemini-3.8-flash',
-        input: 'شكّل النص العربي التالي بالحركات الكاملة (فتحة، ضمة، كسرة، سكون، شدّة) من غير أي شرح أو إضافات. رجّع النص المشكّل فقط:\n\n' + text
-      })
-    }).then(async (r) => {
-      const raw = await r.text();
-      if (!r.ok) throw providerError(r.status, raw, 'Gemini');
-      const j = JSON.parse(raw);
-      let outText = '';
-      for (const st of j.steps || []) {
-        for (const c of st.content || []) {
-          if (c.type === 'text' && c.text) outText += c.text;
+  const prompt = 'شكّل النص العربي التالي بالحركات الكاملة (فتحة، ضمة، كسرة، سكون، شدّة) من غير أي شرح أو إضافات. رجّع النص المشكّل فقط:\n\n' + text;
+  const models = [process.env.TEXT_MODEL || 'gemini-3.8-flash', 'gemini-3.8-flash-lite'];
+  let lastMessage = '';
+  for (const model of models) {
+    try {
+      const { out } = await withKeys('gemini', async (k) => {
+        const r = await fetch('https://generativelanguage.googleapis.com/v1beta/interactions', {
+          method: 'POST',
+          headers: { 'x-goog-api-key': k.secret, 'Content-Type': 'application/json' },
+          body: JSON.stringify({ model, input: prompt })
+        });
+        const raw = await r.text();
+        if (!r.ok) throw providerError(r.status, raw, 'Gemini');
+        const j = JSON.parse(raw);
+        let outText = '';
+        for (const st of j.steps || []) {
+          for (const c of st.content || []) if (c.type === 'text' && c.text) outText += c.text;
         }
-      }
-      return { text: outText.trim() };
-    }))
-    ;
-    if (!out.text) return res.status(502).json({ error: 'مفيش نتيجة من الموديل.' });
-    res.json({ text: out.text });
-  } catch (e) {
-    const d = describeError(e);
-    res.status(502).json({ error: d.message });
+        return { text: outText.trim() };
+      });
+      if (out.text) return res.json({ text: out.text, model });
+      lastMessage = 'مفيش نتيجة من الموديل.';
+    } catch (e) {
+      lastMessage = e.message || 'فشل';
+    }
   }
+  res.status(502).json({ error: 'التشكيل مش متاح دلوقتي: ' + String(lastMessage).slice(0, 160) + ' — جرّب تاني بعد شوية.' });
 });
 
 app.use('/' + ACCESS, router);
