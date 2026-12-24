@@ -39,7 +39,7 @@ function providerLabel(id) {
 function showTab(name) {
   for (const t of document.querySelectorAll('.tab')) t.classList.toggle('active', t.dataset.tab === name);
   for (const p of document.querySelectorAll('.panel')) p.hidden = p.id !== 'panel-' + name;
-  if (name === 'settings') loadKeys();
+  if (name === 'settings') { loadKeys(); renderFreeKeys(); }
   if (name === 'help') renderProviderHelp();
 }
 $('tabs').addEventListener('click', (e) => {
@@ -104,7 +104,9 @@ async function loadVoices(provider) {
   if (state.voices[provider]) { fillVoices(); return; }
   sel.innerHTML = '<option value="">جارٍ تحميل الأصوات…</option>';
   try {
-    const r = await fetch('api/voices?provider=' + encodeURIComponent(provider));
+    const key = await providerKey(provider);
+    const headers = key ? { 'x-provider-key': key } : {};
+    const r = await fetch('api/voices?provider=' + encodeURIComponent(provider), { headers });
     const j = await r.json();
     if (!r.ok) throw new Error(j.error || 'تعذر تحميل الأصوات');
     state.voices[provider] = j.voices || [];
@@ -194,7 +196,7 @@ async function generate() {
     const r = await fetch('api/tts', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ text, provider, voice, style })
+      body: JSON.stringify({ text, provider, voice, style, targets: [{ provider, voice, key: await providerKey(provider) }] })
     });
     const j = await r.json();
     if (!r.ok || !j.results || !j.results[0] || !j.results[0].ok) {
@@ -359,7 +361,10 @@ function renderCmpTargets() {
 async function runCompare() {
   const text = $('cmpText').value.trim();
   if (!text) return;
-  const targets = state.cmpTargets.filter((t) => t.voice).map((t) => ({ provider: t.provider, voice: t.voice }));
+  const targets = [];
+  for (const t of state.cmpTargets.filter((x) => x.voice)) {
+    targets.push({ provider: t.provider, voice: t.voice, key: await providerKey(t.provider) });
+  }
   if (!targets.length) { $('cmpStatus').textContent = 'اختار صوت واحد على الأقل.'; return; }
   const btn = $('cmpGo');
   setBusy(btn, true, 'بيقارن…');
@@ -410,63 +415,242 @@ async function runCompare() {
   }
 }
 
-/* ---------------- settings ---------------- */
+/* ---------------- member + local key vault ---------------- */
+const LS_MEMBER = 'sawt.member';
+const LS_KEYS = 'sawt.keys.v1';
+const LS_TESTED = 'sawt.tested.v1';
+
+const vault = { code: '', cryptoKey: null };
+
+function b64(buf) { return btoa(String.fromCharCode(...new Uint8Array(buf))); }
+function unb64(s) { return Uint8Array.from(atob(s), (c) => c.charCodeAt(0)); }
+
+async function deriveKey(code) {
+  const enc = new TextEncoder();
+  const base = await crypto.subtle.importKey('raw', enc.encode(code), 'PBKDF2', false, ['deriveKey']);
+  return crypto.subtle.deriveKey(
+    { name: 'PBKDF2', salt: enc.encode('sawt-studio-v1'), iterations: 150000, hash: 'SHA-256' },
+    base,
+    { name: 'AES-GCM', length: 256 },
+    false,
+    ['encrypt', 'decrypt']
+  );
+}
+
+async function encryptText(text) {
+  if (!vault.cryptoKey) throw new Error('حط كود العضو الأول في الإعدادات.');
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const ct = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, vault.cryptoKey, new TextEncoder().encode(text));
+  return { iv: b64(iv), ct: b64(ct) };
+}
+
+async function decryptText(ivB64, ctB64) {
+  if (!vault.cryptoKey) return '';
+  try {
+    const pt = await crypto.subtle.decrypt(
+      { name: 'AES-GCM', iv: unb64(ivB64) },
+      vault.cryptoKey,
+      unb64(ctB64)
+    );
+    return new TextDecoder().decode(pt);
+  } catch (e) {
+    return '';
+  }
+}
+
+function readKeys() {
+  try { return JSON.parse(localStorage.getItem(LS_KEYS) || '{}'); } catch (e) { return {}; }
+}
+function writeKeys(obj) { localStorage.setItem(LS_KEYS, JSON.stringify(obj)); }
+
+function readTested() {
+  try { return JSON.parse(localStorage.getItem(LS_TESTED) || '{}'); } catch (e) { return {}; }
+}
+function writeTested(obj) { localStorage.setItem(LS_TESTED, JSON.stringify(obj)); }
+
+async function providerKey(provider) {
+  const entry = (readKeys()[provider] || [])[0];
+  if (!entry) return '';
+  return decryptText(entry.iv, entry.ct);
+}
+
+async function initMember() {
+  vault.code = localStorage.getItem(LS_MEMBER) || '';
+  $('memberCode').value = vault.code;
+  if (vault.code) {
+    vault.cryptoKey = await deriveKey(vault.code);
+    $('memberStatus').textContent = 'الكود محفوظ في المتصفح ده.';
+  } else {
+    $('memberStatus').textContent = 'مفيش كود محفوظ — المفاتيح مش هتتخزن لحد ما تحطه.';
+  }
+}
+
+async function saveMember() {
+  const code = $('memberCode').value.trim();
+  if (code.length < 4) { $('memberStatus').textContent = 'الكود لازم ٤ حروف على الأقل.'; return; }
+  localStorage.setItem(LS_MEMBER, code);
+  vault.code = code;
+  vault.cryptoKey = await deriveKey(code);
+  $('memberStatus').textContent = 'اتحفظ. أي مفاتيح قديمة اتخزنت بكود تاني مش هتتقرأ.';
+  loadKeys();
+}
+
 async function loadKeys() {
-  const r = await fetch('api/keys');
-  const j = await r.json();
+  const keys = readKeys();
+  const tested = readTested();
   const box = $('keysList');
   box.innerHTML = '';
-  if (j.envGemini) {
-    const d = document.createElement('div');
-    d.className = 'key-row';
-    d.innerHTML = '<span>Gemini — المفتاح الأساسي (السيرفر)</span><span class="small">محفوظ في متغيرات البيئة</span>';
-    box.appendChild(d);
-  }
   let any = false;
-  for (const [provider, keys] of Object.entries(j.keys || {})) {
-    for (const k of keys) {
+  for (const p of state.providers) {
+    const list = keys[p.id] || [];
+    const t = tested[p.id];
+    const head = document.createElement('div');
+    head.className = 'key-row';
+    head.innerHTML = '<span><strong>' + esc(p.label) + '</strong> ' +
+      (t ? '<span class="badge">متجرب ' + esc(t) + '</span>' : '<span class="badge warn">متجربش</span>') +
+      '</span><span class="small">' + (list.length ? list.length + ' مفتاح' : 'مفيش مفاتيح') + '</span>';
+    box.appendChild(head);
+    for (const k of list) {
       any = true;
-      const d = document.createElement('div');
-      d.className = 'key-row';
-      const cooling = k.cooldownUntil && k.cooldownUntil > Date.now();
-      d.innerHTML = '<span>' + esc(providerLabel(provider)) + ' — ' + esc(k.label) + ' <span class="small">(' + esc(k.hint) + ')</span>' +
-        (cooling ? ' <span class="badge warn">في تبريد لحد ' + new Date(k.cooldownUntil).toLocaleTimeString('ar-EG') + '</span>' : '') + '</span>';
+      const row = document.createElement('div');
+      row.className = 'key-row';
+      row.innerHTML = '<span>' + esc(k.label) + ' <span class="small">(' + esc(k.hint) + ')</span></span>';
+      const test = document.createElement('button');
+      test.className = 'chip';
+      test.textContent = 'اختبر المفتاح';
+      test.onclick = () => testKey(p.id, k);
       const del = document.createElement('button');
       del.className = 'chip';
       del.textContent = 'حذف';
-      del.onclick = async () => {
-        await fetch('api/keys/' + k.id, { method: 'DELETE' });
+      del.onclick = () => {
+        const all = readKeys();
+        all[p.id] = (all[p.id] || []).filter((x) => x.id !== k.id);
+        writeKeys(all);
         loadKeys();
       };
-      d.appendChild(del);
-      box.appendChild(d);
+      const right = document.createElement('span');
+      right.className = 'row';
+      right.style.margin = '0';
+      right.appendChild(test);
+      right.appendChild(del);
+      row.appendChild(right);
+      box.appendChild(row);
     }
   }
   if (!any) {
     const p = document.createElement('p');
     p.className = 'small';
-    p.textContent = 'مفيش مفاتيح مضافة غير المفتاح الأساسي.';
+    p.textContent = 'مفيش مفاتيح في المتصفح. المفتاح الأساسي لـGemini على السيرفر شغال افتراضيًا.';
     box.appendChild(p);
   }
 }
 
 async function addKey() {
   const provider = $('keyProvider').value;
-  const label = $('keyLabel').value.trim();
+  const label = $('keyLabel').value.trim() || 'مفتاح';
   const secret = $('keySecret').value.trim();
   if (!secret) { $('keyStatus').textContent = 'الصق المفتاح الأول.'; return; }
-  const r = await fetch('api/keys', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ provider, label, secret })
+  if (!vault.cryptoKey) { $('keyStatus').textContent = 'حط كود العضو الأول فوق.'; return; }
+  const { iv, ct } = await encryptText(secret);
+  const all = readKeys();
+  if (!all[provider]) all[provider] = [];
+  all[provider].push({
+    id: Math.random().toString(16).slice(2, 10),
+    label,
+    hint: secret.slice(0, 4) + '••••' + secret.slice(-4),
+    iv,
+    ct
   });
-  const j = await r.json();
-  if (!r.ok) { $('keyStatus').textContent = j.error || 'فشل الحفظ'; return; }
+  writeKeys(all);
   $('keySecret').value = '';
   $('keyLabel').value = '';
-  $('keyStatus').textContent = 'اتحفظ.';
+  $('keyStatus').textContent = 'اتحفظ مشفّر في المتصفح.';
   state.voices[provider] = null;
   loadKeys();
+  if ($('provider').value === provider) loadVoices(provider);
+}
+
+async function testKey(provider, entry) {
+  $('keyStatus').textContent = 'بيختبر ' + provider + '…';
+  const key = await decryptText(entry.iv, entry.ct);
+  if (!key) { $('keyStatus').textContent = 'تعذر فك تشفير المفتاح — الكود مختلف؟'; return; }
+  try {
+    const r = await fetch('api/providers/' + encodeURIComponent(provider) + '/test', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ key })
+    });
+    const j = await r.json();
+    if (j.ok) {
+      const tested = readTested();
+      tested[provider] = new Date().toLocaleDateString('ar-EG');
+      writeTested(tested);
+      $('keyStatus').textContent = 'المفتاح شغال — ' + j.voices + ' صوت متاح في ' + j.ms + ' مللي ثانية.';
+      state.voices[provider] = null;
+      loadKeys();
+    } else {
+      $('keyStatus').textContent = 'المفتاح مش شغال: ' + (j.error || 'سبب غير معروف');
+    }
+  } catch (e) {
+    $('keyStatus').textContent = 'تعذر الاختبار: ' + e.message;
+  }
+}
+
+const FREE_KEYS = [
+  {
+    id: 'gemini',
+    title: 'Google Gemini (AI Studio)',
+    steps: [
+      'افتح aistudio.google.com/apikey وادخل بحساب Google عادي (بدون كارت).',
+      'دوس Create API key وانسخ المفتاح.',
+      'الصقه هنا في الإعدادات واختار المزود Google Gemini TTS.',
+      'كل مفتاح مجاني بيدي ١٠ طلبات توليد صوت في اليوم، وبيرجع نص الليل بتوقيت المحيط الهادي.'
+    ],
+    url: 'https://aistudio.google.com/apikey'
+  },
+  {
+    id: 'elevenlabs',
+    title: 'ElevenLabs',
+    steps: [
+      'اعمل حساب مجاني على elevenlabs.io (الخطة Free: ١٠ آلاف كريدت في الشهر).',
+      'من Settings → API Keys اعمل مفتاح وانسخه.',
+      'الصقه هنا واختار ElevenLabs، وبعدها دوس «اختبر المفتاح».'
+    ],
+    url: 'https://elevenlabs.io/app/settings/api-keys'
+  },
+  {
+    id: 'fish',
+    title: 'Fish Audio',
+    steps: [
+      'اعمل حساب على fish.audio وافتح صفحة API.',
+      'اعمل مفتاح وانسخه والصقه هنا.',
+      'لو الحصة المجانية خلصت، الأداة هتقولك وتنقل لمفتاح تاني.'
+    ],
+    url: 'https://fish.audio/go-api/'
+  },
+  {
+    id: 'openai',
+    title: 'OpenAI (مدفوع بالاستخدام — اختياري)',
+    steps: [
+      'مفيش حصة مجانية للتوليد الصوتي في OpenAI، فمش جزء من «مجاني».',
+      'لو عندك مفتاح متاح، ضيفه واختار OpenAI TTS.'
+    ],
+    url: 'https://platform.openai.com/api-keys'
+  }
+];
+
+function renderFreeKeys() {
+  const box = $('freeKeys');
+  if (!box) return;
+  box.innerHTML = '';
+  for (const p of FREE_KEYS) {
+    const d = document.createElement('div');
+    d.className = 'help-row';
+    d.innerHTML = '<strong>' + esc(p.title) + '</strong><ol class="steps">' +
+      p.steps.map((s) => '<li>' + esc(s) + '</li>').join('') +
+      '</ol><div class="small"><a href="' + esc(p.url) + '" target="_blank" rel="noreferrer">' + esc(p.url) + '</a></div>';
+    box.appendChild(d);
+  }
 }
 
 /* ---------------- text helpers ---------------- */
@@ -578,28 +762,10 @@ $('btnClearHistory').addEventListener('click', () => { state.history = []; saveH
 $('cmpAdd').addEventListener('click', () => addCmpTarget());
 $('cmpGo').addEventListener('click', runCompare);
 $('keyAdd').addEventListener('click', addKey);
-$('btnExport').addEventListener('click', async () => {
-  const r = await fetch('api/keystore/export');
-  const j = await r.json();
-  if (!r.ok) { $('blobStatus').textContent = j.error || 'مفيش حاجة'; return; }
-  $('blobBox').hidden = false;
-  $('blobBox').value = j.blob;
-  $('blobStatus').textContent = 'انسخ النص ده واحتفظ بيه.';
-});
-$('btnImport').addEventListener('click', async () => {
-  const blob = $('blobBox').value.trim();
-  if (!blob) { $('blobStatus').textContent = 'الصق النسخة الأول.'; return; }
-  const r = await fetch('api/keystore/import', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ blob })
-  });
-  const j = await r.json();
-  $('blobStatus').textContent = j.ok ? 'اتسترجع.' : 'النسخة مش صالحة.';
-  if (j.ok) loadKeys();
-});
-
+$('saveMember').addEventListener('click', saveMember);
 loadHistory();
+initMember().then(loadKeys);
+renderFreeKeys();
 addCmpTarget();
 updateCounter();
 loadInfo().catch((e) => toast('تعذر الاتصال بالسيرفر: ' + e.message));
