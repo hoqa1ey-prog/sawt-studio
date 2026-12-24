@@ -69,3 +69,8 @@ audio{width:100%;margin-bottom:6px}
 .help-row{border-top:1px solid var(--line);padding:10px 0}
 .help-row:first-child{border-top:0}
 .foot{padding:8px 0 26px;color:var(--muted)}
+
+.check{display:flex;align-items:center;gap:8px;font-size:13px;color:#33414f;margin:0 0 4px;font-weight:600}
+.check input{width:16px;height:16px;accent-color:var(--accent)}
+.ab{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+@media(max-width:700px){.ab{grid-template-columns:1fr}}
