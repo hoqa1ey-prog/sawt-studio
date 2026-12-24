@@ -8,7 +8,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;800&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="styles.css?v=6">
+<link rel="stylesheet" href="styles.css?v=7">
 </head>
 <body>
 <header class="top">
@@ -176,6 +176,26 @@
     </div>
 
     <div class="card">
+      <h2>قاموس النطق</h2>
+      <p class="hint">كلمات وأسماء بتتكتب بالطريقة الصح للنطق، وبتتطبق تلقائيًا على أي نص قبل التوليد (زي «الاستزارة» و«الشرط الجزائي» و«كلبوش»).</p>
+      <div class="grid3">
+        <div>
+          <label for="prWord">الكلمة كما تُكتب</label>
+          <input id="prWord" type="text" placeholder="مثال: الاستزارة">
+        </div>
+        <div>
+          <label for="prRepl">تتقرأ إزاي</label>
+          <input id="prRepl" type="text" placeholder="مثال: الاِستِزارة">
+        </div>
+        <div class="actions">
+          <button class="primary" id="prAdd">أضف للقاموس</button>
+        </div>
+      </div>
+      <p class="hint" id="prStatus"></p>
+      <div id="prList" class="keys"></div>
+    </div>
+
+    <div class="card">
       <h2>إزاي تعمل مفتاح مجاني</h2>
       <div id="freeKeys"></div>
     </div>
@@ -209,6 +229,6 @@
 </main>
 
 <footer class="foot"><div class="wrap small">استوديو الصوت — القانون على السبورة · أداة داخلية للفريق · <span id="footModel">—</span></div></footer>
-<script src="app.js?v=6"></script>
+<script src="app.js?v=7"></script>
 </body>
 </html>
