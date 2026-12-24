@@ -48,9 +48,24 @@ $('tabs').addEventListener('click', (e) => {
 });
 
 /* ---------------- info + providers ---------------- */
+async function fetchJson(url, tries) {
+  let lastErr = null;
+  for (let i = 0; i < (tries || 3); i += 1) {
+    try {
+      const r = await fetch(url, { cache: 'no-store' });
+      const j = await r.json();
+      if (!r.ok) throw new Error(j.error || ('HTTP ' + r.status));
+      return j;
+    } catch (e) {
+      lastErr = e;
+      await new Promise((res) => setTimeout(res, 1500 * (i + 1)));
+    }
+  }
+  throw lastErr || new Error('network');
+}
+
 async function loadInfo() {
-  const r = await fetch('api/info');
-  const j = await r.json();
+  const j = await fetchJson('api/info', 4);
   state.info = j;
   state.providers = j.providers || [];
   const sel = $('provider');
