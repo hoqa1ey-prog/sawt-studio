@@ -39,7 +39,7 @@ function providerLabel(id) {
 function showTab(name) {
   for (const t of document.querySelectorAll('.tab')) t.classList.toggle('active', t.dataset.tab === name);
   for (const p of document.querySelectorAll('.panel')) p.hidden = p.id !== 'panel-' + name;
-  if (name === 'settings') { loadKeys(); renderFreeKeys(); }
+  if (name === 'settings') { loadKeys(); renderFreeKeys(); loadPronunciation(); }
   if (name === 'help') renderProviderHelp();
 }
 $('tabs').addEventListener('click', (e) => {
@@ -224,7 +224,8 @@ async function generate() {
       res.seconds ? res.seconds + ' ث' : null,
       Math.round(res.bytes / 1024) + ' ك.ب',
       res.chunks > 1 ? res.chunks + ' أجزاء' : null,
-      res.keyLabel ? 'مفتاح: ' + res.keyLabel : null
+      res.keyLabel ? 'مفتاح: ' + res.keyLabel : null,
+      (j.pronunciationApplied && j.pronunciationApplied.length) ? 'نطق: ' + j.pronunciationApplied.join('، ') : null
     ].filter(Boolean).join(' · ');
     $('resultCard').hidden = false;
     $('player').play().catch(() => {});
@@ -647,6 +648,50 @@ const FREE_KEYS = [
   }
 ];
 
+async function loadPronunciation() {
+  try {
+    const j = await fetchJson('api/pronunciation', 2);
+    const box = $('prList');
+    box.innerHTML = '';
+    for (const [word, repl] of Object.entries(j.dictionary || {})) {
+      const row = document.createElement('div');
+      row.className = 'key-row';
+      const builtin = (j.builtin || []).includes(word);
+      row.innerHTML = '<span>' + esc(word) + ' → ' + esc(repl) + (builtin ? ' <span class="badge">أساسي</span>' : '') + '</span>';
+      if (!builtin) {
+        const del = document.createElement('button');
+        del.className = 'chip';
+        del.textContent = 'حذف';
+        del.onclick = async () => {
+          await fetch('api/pronunciation/' + encodeURIComponent(word), { method: 'DELETE' });
+          loadPronunciation();
+        };
+        row.appendChild(del);
+      }
+      box.appendChild(row);
+    }
+  } catch (e) { /* ignore */ }
+}
+
+async function addPronunciation() {
+  const word = $('prWord').value.trim();
+  const replacement = $('prRepl').value.trim();
+  if (!word || !replacement) { $('prStatus').textContent = 'اكتب الكلمة والبديل.'; return; }
+  const r = await fetch('api/pronunciation', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ word, replacement })
+  });
+  if (r.ok) {
+    $('prStatus').textContent = 'اتضاف.';
+    $('prWord').value = '';
+    $('prRepl').value = '';
+    loadPronunciation();
+  } else {
+    $('prStatus').textContent = 'تعذر الإضافة.';
+  }
+}
+
 function renderFreeKeys() {
   const box = $('freeKeys');
   if (!box) return;
@@ -771,6 +816,7 @@ $('cmpAdd').addEventListener('click', () => addCmpTarget());
 $('cmpGo').addEventListener('click', runCompare);
 $('keyAdd').addEventListener('click', addKey);
 $('saveMember').addEventListener('click', saveMember);
+$('prAdd').addEventListener('click', addPronunciation);
 loadHistory();
 initMember().then(loadKeys);
 renderFreeKeys();
