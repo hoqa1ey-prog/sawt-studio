@@ -1,205 +1,589 @@
 'use strict';
 
 const $ = (id) => document.getElementById(id);
-const state = { voices: [], maxChars: 1500, history: [], seq: 0 };
-
 const AR = new Intl.NumberFormat('ar-EG');
+const STORE_HIST = 'sawt.history.v1';
 
-function fmtChars(n) {
-  return AR.format(n) + ' حرف';
-}
+const state = {
+  info: null,
+  providers: [],
+  voices: {},          // provider -> list
+  history: [],
+  cmpTargets: [],
+  current: null
+};
 
-function toastError(msg) {
+/* ---------------- helpers ---------------- */
+const fmtChars = (n) => AR.format(n) + ' حرف';
+const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+function toast(msg) {
   $('errorText').textContent = msg;
   $('errorCard').hidden = false;
 }
+function clearError() { $('errorCard').hidden = true; }
 
-function clearError() {
-  $('errorCard').hidden = true;
+function b64ToBlob(b64, type) {
+  const bin = atob(b64);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i += 1) bytes[i] = bin.charCodeAt(i);
+  return new Blob([bytes], { type });
+}
+
+function providerLabel(id) {
+  const p = state.providers.find((x) => x.id === id);
+  return p ? p.label : id;
+}
+
+/* ---------------- tabs ---------------- */
+function showTab(name) {
+  for (const t of document.querySelectorAll('.tab')) t.classList.toggle('active', t.dataset.tab === name);
+  for (const p of document.querySelectorAll('.panel')) p.hidden = p.id !== 'panel-' + name;
+  if (name === 'settings') loadKeys();
+  if (name === 'help') renderProviderHelp();
+}
+$('tabs').addEventListener('click', (e) => {
+  const b = e.target.closest('.tab');
+  if (b) showTab(b.dataset.tab);
+});
+
+/* ---------------- info + providers ---------------- */
+async function loadInfo() {
+  const r = await fetch('api/info');
+  const j = await r.json();
+  state.info = j;
+  state.providers = j.providers || [];
+  const sel = $('provider');
+  sel.innerHTML = '';
+  const ksel = $('keyProvider');
+  ksel.innerHTML = '';
+  for (const p of state.providers) {
+    const o = document.createElement('option');
+    o.value = p.id;
+    o.textContent = p.label + (p.available === false ? ' (مش متاح عبر API)' : '');
+    o.disabled = p.available === false;
+    sel.appendChild(o);
+    if (p.available !== false) {
+      const k = document.createElement('option');
+      k.value = p.id;
+      k.textContent = p.label;
+      ksel.appendChild(k);
+    }
+  }
+  $('limitHint').textContent = 'الحد: ' + fmtChars(j.maxChars);
+  $('footModel').textContent = j.model || '';
+  sel.value = 'gemini';
+  await loadVoices('gemini');
+  renderProviderNote();
+}
+
+function renderProviderNote() {
+  const id = $('provider').value;
+  const p = state.providers.find((x) => x.id === id);
+  $('providerNote').textContent = p ? p.note : '';
+}
+
+async function loadVoices(provider) {
+  const sel = $('voice');
+  if (state.voices[provider]) { fillVoices(); return; }
+  sel.innerHTML = '<option value="">جارٍ تحميل الأصوات…</option>';
+  try {
+    const r = await fetch('api/voices?provider=' + encodeURIComponent(provider));
+    const j = await r.json();
+    if (!r.ok) throw new Error(j.error || 'تعذر تحميل الأصوات');
+    state.voices[provider] = j.voices || [];
+    fillVoices();
+    if (j.note) $('voiceMeta').textContent = j.note;
+  } catch (e) {
+    state.voices[provider] = [];
+    sel.innerHTML = '<option value="">تعذر تحميل الأصوات</option>';
+    $('voiceMeta').textContent = e.message;
+  }
+}
+
+function voiceOptionLabel(v) {
+  const bits = [v.name];
+  if (v.gender) bits.push(v.gender === 'male' ? 'رجالي' : v.gender === 'female' ? 'نسائي' : v.gender);
+  return bits.join(' — ');
 }
 
 function fillVoices() {
-  const sel = $('voice');
+  const provider = $('provider').value;
+  const list = state.voices[provider] || [];
   const q = ($('voiceFilter').value || '').trim().toLowerCase();
-  const list = state.voices.filter((v) => {
-    if (!q) return true;
-    return [v.name, v.id, v.gender, v.pitch, v.accent, v.description].join(' ').toLowerCase().includes(q);
-  });
+  const filtered = list.filter((v) => !q || [v.name, v.id, v.gender, v.pitch, v.accent, v.description].join(' ').toLowerCase().includes(q));
+  const sel = $('voice');
   sel.innerHTML = '';
-  if (!list.length) {
+  if (!filtered.length) {
     const o = document.createElement('option');
     o.value = '';
-    o.textContent = state.voices.length ? 'مفيش صوت مطابق للبحث' : 'مفيش أصوات متاحة';
+    o.textContent = list.length ? 'مفيش صوت مطابق للبحث' : 'مفيش أصوات متاحة';
     sel.appendChild(o);
+    $('voiceMeta').textContent = '—';
     return;
   }
-  for (const v of list) {
+  for (const v of filtered) {
     const o = document.createElement('option');
     o.value = v.id;
-    const bits = [v.name];
-    if (v.gender) bits.push(v.gender === 'male' ? 'رجالي' : v.gender === 'female' ? 'نسائي' : v.gender);
-    o.textContent = bits.join(' — ');
+    o.textContent = voiceOptionLabel(v);
     sel.appendChild(o);
   }
-  const first = list[0];
-  sel.value = first.id;
-  showVoiceMeta(first);
+  sel.value = filtered[0].id;
+  showVoiceMeta(filtered[0]);
 }
 
 function showVoiceMeta(v) {
   const parts = [];
   if (v.accent) parts.push(v.accent);
-  if (v.pitch) parts.push('نبرة ' + v.pitch);
   if (v.description) parts.push(v.description);
   $('voiceMeta').textContent = parts.length ? parts.join(' · ') : '—';
 }
 
-async function loadInfo() {
-  try {
-    const r = await fetch('api/info');
-    const j = await r.json();
-    state.maxChars = j.maxChars || 1500;
-    $('engineBadge').textContent = 'المحرك: ' + (j.model || '—');
-    $('footModel').textContent = j.model || '';
-    $('limitHint').textContent = 'الحد: ' + fmtChars(state.maxChars);
-    if (!j.key) toastError('المفتاح مش مضبوط على السيرفر — التوليد مش هيشتغل لحد ما يتضبط.');
-  } catch (e) {
-    toastError('تعذر الاتصال بالسيرفر.');
-  }
-}
-
-async function loadVoices() {
-  try {
-    const r = await fetch('api/voices');
-    const j = await r.json();
-    if (!r.ok) throw new Error(j.error || 'خطأ');
-    state.voices = j.voices || [];
-    fillVoices();
-    $('limitHint').textContent = 'الحد: ' + fmtChars(state.maxChars) + ' · ' + AR.format(state.voices.length) + ' صوت';
-  } catch (e) {
-    $('voice').innerHTML = '<option value="">تعذر تحميل الأصوات</option>';
-    toastError('تعذر تحميل قائمة الأصوات: ' + e.message);
-  }
-}
-
+/* ---------------- generation ---------------- */
 function updateCounter() {
   const n = $('text').value.length;
   $('counter').textContent = fmtChars(n);
-  $('counter').style.color = n > state.maxChars ? 'var(--error)' : '';
+  $('counter').style.color = state.info && n > state.info.maxChars ? 'var(--error)' : '';
+}
+
+function setBusy(btn, busy, label) {
+  if (busy) {
+    btn.dataset.label = btn.textContent;
+    btn.textContent = label || 'بيولّد…';
+    btn.disabled = true;
+  } else {
+    btn.textContent = btn.dataset.label || btn.textContent;
+    btn.disabled = false;
+  }
+}
+
+function stamp() {
+  return new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-');
+}
+
+async function generate() {
+  clearError();
+  const text = $('text').value.trim();
+  const provider = $('provider').value;
+  const voice = $('voice').value;
+  const style = $('style').value;
+  if (!text) return toast('اكتب النص الأول.');
+  if (state.info && text.length > state.info.maxChars) return toast('النص أطول من الحد.');
+  if (!voice) return toast('اختار صوت.');
+
+  const btn = $('generate');
+  setBusy(btn, true);
+  $('genStatus').textContent = 'بيولّد… لو النص طويل بيتقسم تلقائيًا.';
+  try {
+    const r = await fetch('api/tts', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text, provider, voice, style })
+    });
+    const j = await r.json();
+    if (!r.ok || !j.results || !j.results[0] || !j.results[0].ok) {
+      throw new Error(j.error || (j.results && j.results[0] && j.results[0].error) || 'فشل التوليد');
+    }
+    const res = j.results[0];
+    const blob = b64ToBlob(res.mp3, 'audio/mpeg');
+    const url = URL.createObjectURL(blob);
+    const voiceName = ($('voice').selectedOptions[0] || {}).textContent || res.voice;
+    const filename = 'sawt-' + stamp() + '.mp3';
+    $('player').src = url;
+    $('downloadMp3').href = url;
+    $('downloadMp3').download = filename;
+    if (res.wavId) {
+      $('downloadWav').href = 'api/audio/' + res.wavId + '.wav';
+      $('downloadWav').download = filename.replace('.mp3', '.wav');
+      $('downloadWav').hidden = false;
+    } else {
+      $('downloadWav').hidden = true;
+    }
+    $('resultMeta').textContent = [
+      voiceName,
+      providerLabel(res.provider),
+      res.seconds ? res.seconds + ' ث' : null,
+      Math.round(res.bytes / 1024) + ' ك.ب',
+      res.chunks > 1 ? res.chunks + ' أجزاء' : null,
+      res.keyLabel ? 'مفتاح: ' + res.keyLabel : null
+    ].filter(Boolean).join(' · ');
+    $('resultCard').hidden = false;
+    $('player').play().catch(() => {});
+    state.current = { url, filename };
+    addHistory({ text, provider: res.provider, voice: res.voice, voiceName, style, seconds: res.seconds, bytes: res.bytes, filename, wavId: res.wavId });
+    $('genStatus').textContent = 'تم في ' + (j.ms / 1000).toFixed(1) + ' ثانية.';
+  } catch (e) {
+    toast(e.message || 'فشل التوليد.');
+    $('genStatus').textContent = '';
+  } finally {
+    setBusy(btn, false);
+  }
+}
+
+/* ---------------- history / projects ---------------- */
+function loadHistory() {
+  try {
+    state.history = JSON.parse(localStorage.getItem(STORE_HIST) || '[]');
+  } catch (e) { state.history = []; }
+  renderHistory();
+}
+
+function saveHistory() {
+  try { localStorage.setItem(STORE_HIST, JSON.stringify(state.history.slice(0, 20))); } catch (e) { /* ignore */ }
 }
 
 function addHistory(entry) {
-  state.history.unshift(entry);
-  if (state.history.length > 8) {
-    const dropped = state.history.pop();
-    if (dropped && dropped.url) URL.revokeObjectURL(dropped.url);
-  }
+  state.history.unshift({ ...entry, id: Date.now() + '-' + Math.random().toString(16).slice(2, 6), at: new Date().toISOString() });
+  saveHistory();
+  renderHistory();
+}
+
+function renderHistory() {
   const ul = $('history');
   ul.innerHTML = '';
   if (!state.history.length) {
     const li = document.createElement('li');
     li.className = 'empty';
-    li.textContent = 'لسه مفيش توليد.';
+    li.textContent = 'لسه مفيش حاجة محفوظة.';
     ul.appendChild(li);
     return;
   }
   for (const h of state.history) {
     const li = document.createElement('li');
-    const txt = document.createElement('div');
-    txt.className = 'txt';
-    txt.textContent = h.text.length > 90 ? h.text.slice(0, 90) + '…' : h.text;
-    const meta = document.createElement('div');
-    meta.className = 'meta';
-    meta.textContent = h.voice + ' · ' + h.time + ' · ' + h.seconds + ' ث';
-    const a = document.createElement('a');
-    a.href = h.url;
-    a.download = h.filename;
-    a.textContent = 'تنزيل MP3';
-    const play = document.createElement('button');
-    play.className = 'primary ghost';
-    play.style.padding = '6px 12px';
-    play.textContent = 'تشغيل';
-    play.onclick = () => {
-      $('player').src = h.url;
-      $('resultCard').hidden = false;
-      $('player').play();
-    };
     const left = document.createElement('div');
-    left.appendChild(txt);
-    left.appendChild(meta);
+    left.className = 'txt';
+    left.innerHTML = '<div>' + esc(h.text.slice(0, 110)) + (h.text.length > 110 ? '…' : '') + '</div>' +
+      '<div class="meta">' + esc([h.voiceName, providerLabel(h.provider), h.seconds ? h.seconds + ' ث' : null, new Date(h.at).toLocaleString('ar-EG')].filter(Boolean).join(' · ')) + '</div>';
     const right = document.createElement('div');
     right.className = 'row';
-    right.style.marginTop = '0';
-    right.appendChild(play);
-    right.appendChild(a);
+    right.style.margin = '0';
+    const restore = document.createElement('button');
+    restore.className = 'chip';
+    restore.textContent = 'استرجاع';
+    restore.onclick = () => {
+      $('text').value = h.text;
+      updateCounter();
+      if (h.provider) { $('provider').value = h.provider; renderProviderNote(); loadVoices(h.provider).then(() => { $('voice').value = h.voice; }); }
+      if (h.style) $('style').value = h.style;
+      showTab('gen');
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    };
+    const again = document.createElement('button');
+    again.className = 'chip';
+    again.textContent = 'توليد تاني';
+    again.onclick = () => {
+      $('text').value = h.text; updateCounter();
+      $('provider').value = h.provider; renderProviderNote();
+      loadVoices(h.provider).then(() => { $('voice').value = h.voice; generate(); });
+      showTab('gen');
+    };
+    right.appendChild(restore);
+    right.appendChild(again);
     li.appendChild(left);
     li.appendChild(right);
     ul.appendChild(li);
   }
 }
 
-async function generate() {
-  clearError();
-  const text = $('text').value.trim();
-  const voice = $('voice').value;
-  const style = $('style').value;
-  if (!text) return toastError('اكتب النص الأول.');
-  if (text.length > state.maxChars) return toastError('النص أطول من الحد (' + fmtChars(state.maxChars) + ').');
-  if (!voice) return toastError('اختر صوتاً.');
+/* ---------------- compare ---------------- */
+function addCmpTarget(initial) {
+  if (state.cmpTargets.length >= 4) return;
+  state.cmpTargets.push(initial || { provider: 'gemini', voice: '' });
+  renderCmpTargets();
+}
 
-  const btn = $('generate');
-  btn.disabled = true;
-  const label = btn.textContent;
-  btn.textContent = 'بيولّد…';
+function renderCmpTargets() {
+  const box = $('cmpTargets');
+  box.innerHTML = '';
+  state.cmpTargets.forEach((t, idx) => {
+    const row = document.createElement('div');
+    row.className = 'cmp-row';
+    const psel = document.createElement('select');
+    for (const p of state.providers) {
+      if (p.available === false) continue;
+      const o = document.createElement('option');
+      o.value = p.id;
+      o.textContent = p.label;
+      psel.appendChild(o);
+    }
+    psel.value = t.provider;
+    const vsel = document.createElement('select');
+    const fill = (list) => {
+      vsel.innerHTML = '';
+      for (const v of list) {
+        const o = document.createElement('option');
+        o.value = v.id;
+        o.textContent = voiceOptionLabel(v);
+        vsel.appendChild(o);
+      }
+      if (t.voice) vsel.value = t.voice;
+    };
+    const ensure = () => {
+      if (state.voices[t.provider]) { fill(state.voices[t.provider]); return; }
+      vsel.innerHTML = '<option value="">جارٍ التحميل…</option>';
+      fetch('api/voices?provider=' + encodeURIComponent(t.provider)).then((r) => r.json()).then((j) => {
+        state.voices[t.provider] = j.voices || [];
+        fill(state.voices[t.provider]);
+      }).catch(() => { vsel.innerHTML = '<option value="">تعذر</option>'; });
+    };
+    psel.onchange = () => { t.provider = psel.value; t.voice = ''; ensure(); };
+    vsel.onchange = () => { t.voice = vsel.value; };
+    ensure();
+    const del = document.createElement('button');
+    del.className = 'chip';
+    del.textContent = 'حذف';
+    del.onclick = () => { state.cmpTargets.splice(idx, 1); renderCmpTargets(); };
+    row.appendChild(psel);
+    row.appendChild(vsel);
+    row.appendChild(del);
+    box.appendChild(row);
+  });
+}
+
+async function runCompare() {
+  const text = $('cmpText').value.trim();
+  if (!text) return;
+  const targets = state.cmpTargets.filter((t) => t.voice).map((t) => ({ provider: t.provider, voice: t.voice }));
+  if (!targets.length) { $('cmpStatus').textContent = 'اختار صوت واحد على الأقل.'; return; }
+  const btn = $('cmpGo');
+  setBusy(btn, true, 'بيقارن…');
+  $('cmpStatus').textContent = '';
+  $('cmpError').hidden = true;
   try {
     const r = await fetch('api/tts', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ text, voice, style })
+      body: JSON.stringify({ text, targets, style: $('style').value })
     });
     const j = await r.json();
-    if (!r.ok) throw new Error(j.error || 'فشل التوليد');
-    const bin = atob(j.mp3);
-    const bytes = new Uint8Array(bin.length);
-    for (let i = 0; i < bin.length; i += 1) bytes[i] = bin.charCodeAt(i);
-    const blob = new Blob([bytes], { type: 'audio/mpeg' });
-    const url = URL.createObjectURL(blob);
-    const voiceName = ($('voice').selectedOptions[0] || {}).textContent || j.voice;
-    const stamp = new Date();
-    const filename = 'sawt-' + stamp.toISOString().slice(0, 19).replace(/[:T]/g, '-') + '.mp3';
-
-    $('player').src = url;
-    $('download').href = url;
-    $('download').download = filename;
-    $('resultCard').hidden = false;
-    $('resultMeta').textContent = voiceName + ' · ' + j.seconds + ' ث · ' + Math.round(j.bytes / 1024) + ' ك.ب';
-    $('player').play().catch(() => {});
-
-    state.seq += 1;
-    addHistory({
-      id: state.seq,
-      text,
-      voice: voiceName,
-      time: stamp.toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit' }),
-      seconds: j.seconds,
-      url,
-      filename
-    });
+    const list = $('cmpList');
+    list.innerHTML = '';
+    for (const res of j.results || []) {
+      const card = document.createElement('div');
+      card.className = 'cmp-card';
+      if (res.ok) {
+        const blob = b64ToBlob(res.mp3, 'audio/mpeg');
+        const url = URL.createObjectURL(blob);
+        const voiceName = res.voice;
+        card.innerHTML = '<div class="cmp-title">' + esc(providerLabel(res.provider)) + ' — ' + esc(voiceName) + '</div>';
+        const a = document.createElement('audio');
+        a.controls = true;
+        a.src = url;
+        card.appendChild(a);
+        const meta = document.createElement('div');
+        meta.className = 'small';
+        meta.textContent = [res.seconds ? res.seconds + ' ث' : null, Math.round(res.bytes / 1024) + ' ك.ب', res.keyLabel ? 'مفتاح: ' + res.keyLabel : null].filter(Boolean).join(' · ');
+        card.appendChild(meta);
+        const dl = document.createElement('a');
+        dl.href = url;
+        dl.download = 'sawt-cmp-' + res.voice + '-' + stamp() + '.mp3';
+        dl.className = 'primary ghost';
+        dl.textContent = 'تنزيل MP3';
+        card.appendChild(dl);
+      } else {
+        card.innerHTML = '<div class="cmp-title">' + esc(providerLabel(res.provider)) + ' — ' + esc(res.voice) + '</div><p class="error">' + esc(res.error) + '</p>';
+      }
+      list.appendChild(card);
+    }
+    $('cmpResults').hidden = false;
   } catch (e) {
-    toastError(e.message || 'فشل التوليد.');
+    $('cmpErrorText').textContent = e.message || 'فشل';
+    $('cmpError').hidden = false;
   } finally {
-    btn.disabled = false;
-    btn.textContent = label;
+    setBusy(btn, false);
   }
 }
 
+/* ---------------- settings ---------------- */
+async function loadKeys() {
+  const r = await fetch('api/keys');
+  const j = await r.json();
+  const box = $('keysList');
+  box.innerHTML = '';
+  if (j.envGemini) {
+    const d = document.createElement('div');
+    d.className = 'key-row';
+    d.innerHTML = '<span>Gemini — المفتاح الأساسي (السيرفر)</span><span class="small">محفوظ في متغيرات البيئة</span>';
+    box.appendChild(d);
+  }
+  let any = false;
+  for (const [provider, keys] of Object.entries(j.keys || {})) {
+    for (const k of keys) {
+      any = true;
+      const d = document.createElement('div');
+      d.className = 'key-row';
+      const cooling = k.cooldownUntil && k.cooldownUntil > Date.now();
+      d.innerHTML = '<span>' + esc(providerLabel(provider)) + ' — ' + esc(k.label) + ' <span class="small">(' + esc(k.hint) + ')</span>' +
+        (cooling ? ' <span class="badge warn">في تبريد لحد ' + new Date(k.cooldownUntil).toLocaleTimeString('ar-EG') + '</span>' : '') + '</span>';
+      const del = document.createElement('button');
+      del.className = 'chip';
+      del.textContent = 'حذف';
+      del.onclick = async () => {
+        await fetch('api/keys/' + k.id, { method: 'DELETE' });
+        loadKeys();
+      };
+      d.appendChild(del);
+      box.appendChild(d);
+    }
+  }
+  if (!any) {
+    const p = document.createElement('p');
+    p.className = 'small';
+    p.textContent = 'مفيش مفاتيح مضافة غير المفتاح الأساسي.';
+    box.appendChild(p);
+  }
+}
+
+async function addKey() {
+  const provider = $('keyProvider').value;
+  const label = $('keyLabel').value.trim();
+  const secret = $('keySecret').value.trim();
+  if (!secret) { $('keyStatus').textContent = 'الصق المفتاح الأول.'; return; }
+  const r = await fetch('api/keys', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ provider, label, secret })
+  });
+  const j = await r.json();
+  if (!r.ok) { $('keyStatus').textContent = j.error || 'فشل الحفظ'; return; }
+  $('keySecret').value = '';
+  $('keyLabel').value = '';
+  $('keyStatus').textContent = 'اتحفظ.';
+  state.voices[provider] = null;
+  loadKeys();
+}
+
+/* ---------------- text helpers ---------------- */
+async function tashkeel() {
+  const text = $('text').value.trim();
+  if (!text) return toast('اكتب النص الأول.');
+  $('helperNote').textContent = 'بيشكّل…';
+  try {
+    const r = await fetch('api/tashkeel', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text })
+    });
+    const j = await r.json();
+    if (!r.ok) throw new Error(j.error || 'فشل التشكيل');
+    $('text').value = j.text;
+    updateCounter();
+    $('helperNote').textContent = 'اتشكّل.';
+  } catch (e) {
+    $('helperNote').textContent = e.message;
+  }
+}
+
+const ONES = ['', 'واحد', 'اثنان', 'ثلاثة', 'أربعة', 'خمسة', 'ستة', 'سبعة', 'ثمانية', 'تسعة'];
+const TEENS = ['عشرة', 'أحد عشر', 'اثنا عشر', 'ثلاثة عشر', 'أربعة عشر', 'خمسة عشر', 'ستة عشر', 'سبعة عشر', 'ثمانية عشر', 'تسعة عشر'];
+const TENS = ['', 'عشرة', 'عشرون', 'ثلاثون', 'أربعون', 'خمسون', 'ستون', 'سبعون', 'ثمانون', 'تسعون'];
+const HUNDREDS = ['', 'مائة', 'مائتان', 'ثلاثمائة', 'أربعمائة', 'خمسمائة', 'ستمائة', 'سبعمائة', 'ثمانمائة', 'تسعمائة'];
+
+function below1000(n) {
+  const out = [];
+  const h = Math.floor(n / 100);
+  const r = n % 100;
+  if (h) out.push(HUNDREDS[h]);
+  if (r) {
+    if (r < 10) out.push(ONES[r]);
+    else if (r < 20) out.push(TEENS[r - 10]);
+    else {
+      const t = Math.floor(r / 10);
+      const o = r % 10;
+      out.push(o ? ONES[o] + ' و' + TENS[t] : TENS[t]);
+    }
+  }
+  return out.join(' و');
+}
+
+function numToWords(n) {
+  if (n === 0) return 'صفر';
+  const parts = [];
+  const millions = Math.floor(n / 1000000);
+  const thousands = Math.floor((n % 1000000) / 1000);
+  const rest = n % 1000;
+  if (millions) {
+    if (millions === 1) parts.push('مليون');
+    else if (millions === 2) parts.push('مليونان');
+    else if (millions <= 10) parts.push(below1000(millions) + ' ملايين');
+    else parts.push(below1000(millions) + ' مليون');
+  }
+  if (thousands) {
+    if (thousands === 1) parts.push('ألف');
+    else if (thousands === 2) parts.push('ألفان');
+    else if (thousands <= 10) parts.push(below1000(thousands) + ' آلاف');
+    else parts.push(below1000(thousands) + ' ألف');
+  }
+  if (rest) parts.push(below1000(rest));
+  return parts.join(' و');
+}
+
+function numbersToWords() {
+  const src = $('text').value;
+  const out = src.replace(/(\d+)/g, (m) => {
+    const n = Number(m);
+    if (!Number.isFinite(n) || m.length > 12) return m;
+    return numToWords(n);
+  });
+  $('text').value = out;
+  updateCounter();
+  $('helperNote').textContent = 'الأرقام اتحولت لكلام.';
+}
+
+function renderProviderHelp() {
+  const box = $('providerHelp');
+  box.innerHTML = '';
+  for (const p of state.providers) {
+    const d = document.createElement('div');
+    d.className = 'help-row';
+    d.innerHTML = '<strong>' + esc(p.label) + '</strong><div class="small">' + esc(p.note || '') + '</div>' +
+      (p.keyUrl ? '<div class="small">مفتاح: <a href="' + esc(p.keyUrl) + '" target="_blank" rel="noreferrer">' + esc(p.keyUrl) + '</a></div>' : '');
+    box.appendChild(d);
+  }
+}
+
+/* ---------------- wiring ---------------- */
 $('text').addEventListener('input', updateCounter);
 $('voiceFilter').addEventListener('input', fillVoices);
+$('provider').addEventListener('change', () => {
+  renderProviderNote();
+  loadVoices($('provider').value);
+});
 $('voice').addEventListener('change', () => {
-  const v = state.voices.find((x) => x.id === $('voice').value);
+  const list = state.voices[$('provider').value] || [];
+  const v = list.find((x) => x.id === $('voice').value);
   if (v) showVoiceMeta(v);
 });
 $('generate').addEventListener('click', generate);
+$('btnTashkeel').addEventListener('click', tashkeel);
+$('btnNumbers').addEventListener('click', numbersToWords);
+$('btnClear').addEventListener('click', () => { $('text').value = ''; updateCounter(); $('helperNote').textContent = ''; });
+$('btnClearHistory').addEventListener('click', () => { state.history = []; saveHistory(); renderHistory(); });
+$('cmpAdd').addEventListener('click', () => addCmpTarget());
+$('cmpGo').addEventListener('click', runCompare);
+$('keyAdd').addEventListener('click', addKey);
+$('btnExport').addEventListener('click', async () => {
+  const r = await fetch('api/keystore/export');
+  const j = await r.json();
+  if (!r.ok) { $('blobStatus').textContent = j.error || 'مفيش حاجة'; return; }
+  $('blobBox').hidden = false;
+  $('blobBox').value = j.blob;
+  $('blobStatus').textContent = 'انسخ النص ده واحتفظ بيه.';
+});
+$('btnImport').addEventListener('click', async () => {
+  const blob = $('blobBox').value.trim();
+  if (!blob) { $('blobStatus').textContent = 'الصق النسخة الأول.'; return; }
+  const r = await fetch('api/keystore/import', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ blob })
+  });
+  const j = await r.json();
+  $('blobStatus').textContent = j.ok ? 'اتسترجع.' : 'النسخة مش صالحة.';
+  if (j.ok) loadKeys();
+});
 
-loadInfo().then(loadVoices);
+loadHistory();
+addCmpTarget();
 updateCounter();
+loadInfo().catch((e) => toast('تعذر الاتصال بالسيرفر: ' + e.message));
