@@ -262,7 +262,7 @@ router.post('/api/tashkeel', async (req, res) => {
   if (!text) return res.status(400).json({ error: 'اكتب النص الأول.' });
   if (text.length > 800) return res.status(400).json({ error: 'التشكيل للنصوص القصيرة (٨٠٠ حرف).' });
   const prompt = 'شكّل النص العربي التالي بالحركات الكاملة (فتحة، ضمة، كسرة، سكون، شدّة) من غير أي شرح أو إضافات. رجّع النص المشكّل فقط:\n\n' + text;
-  const models = [process.env.TEXT_MODEL || 'gemini-3.8-flash', 'gemini-3.8-flash-lite'];
+  const models = [process.env.TEXT_MODEL || 'gemini-3.8-flash', 'gemini-3.1-flash-lite'];
   let lastMessage = '';
   for (const model of models) {
     try {
