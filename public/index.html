@@ -8,7 +8,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;800&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="styles.css?v=4">
+<link rel="stylesheet" href="styles.css?v=5">
 </head>
 <body>
 <header class="top">
@@ -137,16 +137,31 @@
   <!-- ============ الإعدادات ============ -->
   <section class="panel" id="panel-settings" hidden>
     <div class="card">
-      <h2>مفاتيح المزودين</h2>
-      <p class="hint">كل مفتاح بيتخزن مشفّر على السيرفر ومش بيظهر تاني بعد الحفظ — بنعرض أول وآخر ٤ حروف بس. المفتاح الأساسي لـ Gemini محفوظ في إعدادات السيرفر ومش محتاج تضيفه هنا.</p>
+      <h2>كود العضو</h2>
+      <p class="hint">كود بسيط تعرفه أنت وفريقك (مش بيانات شخصية). بيستخدم لتشفير مفاتيحك في المتصفح ده، وبيظهر في سجل الفريق عشان تعرفوا مين ولّد إيه.</p>
+      <div class="grid2">
+        <div>
+          <label for="memberCode">كود العضو</label>
+          <input id="memberCode" type="text" placeholder="مثال: hana-01" autocomplete="off">
+        </div>
+        <div class="actions">
+          <button class="primary" id="saveMember">حفظ الكود</button>
+        </div>
+      </div>
+      <p class="hint" id="memberStatus"></p>
+    </div>
+
+    <div class="card">
+      <h2>مفاتيح المزودين (في متصفحك أنت)</h2>
+      <p class="hint">مفاتيحك بتتخزن مشفّرة في المتصفح ده بس، وبتتبعت للسيرفر في الطلب نفسه عشان يستخدمها في اللحظة — مش بتتكتب على أي قرص ومش بتظهر في أي لوج. المفتاح الأساسي لـGemini موجود في السيرفر ومش محتاج تضيفه.</p>
       <div class="grid3">
         <div>
           <label for="keyProvider">المزود</label>
           <select id="keyProvider"></select>
         </div>
         <div>
-          <label for="keyLabel">اسم المفتاح (للتمييز)</label>
-          <input id="keyLabel" type="text" placeholder="مثال: مفتاح سليم ١">
+          <label for="keyLabel">اسم المفتاح</label>
+          <input id="keyLabel" type="text" placeholder="مثال: مفتاحي ١">
         </div>
         <div>
           <label for="keySecret">المفتاح</label>
@@ -159,15 +174,10 @@
       </div>
       <div id="keysList" class="keys"></div>
     </div>
+
     <div class="card">
-      <h2>نسخ احتياطي للمفاتيح</h2>
-      <p class="hint">الخطة المجانية على Render بتمسح الملفات مع كل إعادة تشغيل. صدّر النسخة المشفّرة هنا واحتفظ بيها، وارجع الصقها لو المفاتيح اختفت.</p>
-      <div class="row">
-        <button class="chip" id="btnExport">تصدير النسخة المشفّرة</button>
-        <button class="chip" id="btnImport">استرجاع من نسخة</button>
-      </div>
-      <textarea id="blobBox" rows="3" placeholder="الصق النسخة المشفّرة هنا للاسترجاع…" hidden></textarea>
-      <div class="row"><span class="small" id="blobStatus"></span></div>
+      <h2>إزاي تعمل مفتاح مجاني</h2>
+      <div id="freeKeys"></div>
     </div>
   </section>
 
@@ -199,6 +209,6 @@
 </main>
 
 <footer class="foot"><div class="wrap small">استوديو الصوت — القانون على السبورة · أداة داخلية للفريق · <span id="footModel">—</span></div></footer>
-<script src="app.js?v=4"></script>
+<script src="app.js?v=5"></script>
 </body>
 </html>
