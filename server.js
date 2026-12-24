@@ -2,25 +2,25 @@
 
 const express = require('express');
 const path = require('path');
-let lameReady = null;
-function getLame() {
-  if (!lameReady) lameReady = import('@breezystack/lamejs');
-  return lameReady;
-}
+const crypto = require('crypto');
 
-const API_BASE = 'https://generativelanguage.googleapis.com/v1beta';
-const API_KEY = process.env.GEMINI_API_KEY || '';
-const MODEL = process.env.GEMINI_TTS_MODEL || 'gemini-3.8-flash-tts';
+const audio = require('./lib/audio');
+const texttools = require('./lib/texttools');
+const keystore = require('./lib/keystore');
+const { PROVIDERS, providerList, providerError } = require('./lib/providers');
+
 const ACCESS = (process.env.ACCESS_PATH || 'sawt').replace(/^\/+|\/+$/g, '');
 const MAX_CHARS = Number(process.env.MAX_CHARS || 1500);
-const PER_IP_LIMIT = Number(process.env.PER_IP_LIMIT || 25);
+const CHUNK_CHARS = Number(process.env.CHUNK_CHARS || 900);
+const PER_IP_LIMIT = Number(process.env.PER_IP_LIMIT || 40);
 const PORT = Number(process.env.PORT || 3000);
+const ENV_GEMINI = process.env.GEMINI_API_KEY || '';
 
-if (!API_KEY) console.warn('[sawt] GEMINI_API_KEY غير مضبوط — التوليد مش هيشتغل.');
+keystore.load();
 
 const app = express();
 app.disable('x-powered-by');
-app.use(express.json({ limit: '512kb' }));
+app.use(express.json({ limit: '1mb' }));
 app.use((req, res, next) => {
   res.setHeader('X-Robots-Tag', 'noindex, nofollow, noarchive');
   res.setHeader('Referrer-Policy', 'no-referrer');
@@ -29,9 +29,9 @@ app.use((req, res, next) => {
 });
 
 app.get('/robots.txt', (req, res) => res.type('text/plain').send('User-agent: *\nDisallow: /\n'));
-app.get('/healthz', (req, res) => res.json({ ok: true, model: MODEL, key: Boolean(API_KEY) }));
+app.get('/healthz', (req, res) => res.json({ ok: true, providers: Object.keys(PROVIDERS) }));
 
-/* ---------- rate limit (in-memory, per IP, sliding hour) ---------- */
+/* ---------- rate limit ---------- */
 const hits = new Map();
 function rateOk(ip) {
   const now = Date.now();
@@ -43,193 +43,245 @@ function rateOk(ip) {
   return true;
 }
 
-/* ---------- voices (cached 6h) ---------- */
-let voiceCache = { at: 0, list: null };
+/* ---------- short-lived wav store ---------- */
+const wavStore = new Map();
+function putWav(buf) {
+  const id = crypto.randomBytes(9).toString('hex');
+  wavStore.set(id, { buf, at: Date.now() });
+  return id;
+}
+setInterval(() => {
+  const now = Date.now();
+  for (const [k, v] of wavStore) if (now - v.at > 15 * 60e3) wavStore.delete(k);
+}, 60e3).unref();
 
-async function fetchVoices() {
-  const out = [];
-  let token = null;
-  let guard = 0;
-  do {
-    const u = new URL(API_BASE + '/voices');
-    u.searchParams.set('language_code', 'ar-EG');
-    u.searchParams.set('page_size', '1000');
-    if (token) u.searchParams.set('page_token', token);
-    const r = await fetch(u, { headers: { 'x-goog-api-key': API_KEY } });
-    const txt = await r.text();
-    if (!r.ok) throw new Error('voices_' + r.status + ': ' + txt.slice(0, 300));
-    const j = JSON.parse(txt);
-    for (const v of j.voices || []) {
-      const id = v.id || v.name || v.voice_id || '';
-      out.push({
-        id: String(id).replace(/^voices\//, ''),
-        name: v.display_name || v.displayName || String(id).replace(/^voices\//, ''),
-        gender: v.gender || '',
-        pitch: v.pitch || '',
-        accent: v.accent || '',
-        description: v.description || ''
-      });
-    }
-    token = j.next_page_token || j.nextPageToken || null;
-    guard += 1;
-  } while (token && guard < 6);
-  return out;
+/* ---------- key pools ---------- */
+function keysFor(provider) {
+  const list = [];
+  if (provider === 'gemini' && ENV_GEMINI) list.push({ id: 'env', label: 'المفتاح الأساسي (السيرفر)', secret: ENV_GEMINI, env: true });
+  for (const k of keystore.pool(provider)) list.push({ id: k.id, label: k.label, secret: k.secret, env: false });
+  return list;
 }
 
-/* ---------- wav -> mp3 ---------- */
-function parseWav(buf) {
-  if (buf.length < 44 || buf.toString('ascii', 0, 4) !== 'RIFF') return null;
-  let p = 12;
-  let fmt = null;
-  let data = null;
-  while (p + 8 <= buf.length) {
-    const id = buf.toString('ascii', p, p + 4);
-    const size = buf.readUInt32LE(p + 4);
-    const body = p + 8;
-    if (id === 'fmt ') {
-      fmt = {
-        channels: buf.readUInt16LE(body + 2),
-        sampleRate: buf.readUInt32LE(body + 4),
-        bits: buf.readUInt16LE(body + 14)
-      };
-    } else if (id === 'data') {
-      data = { start: body, size: Math.min(size, buf.length - body) };
-    }
-    if (fmt && data) break;
-    p = body + size + (size % 2);
+function cooldownMs(err) {
+  const m = /retry in ([0-9]+)h([0-9]+)m/.exec(String(err && err.message));
+  if (m) return (Number(m[1]) * 60 + Number(m[2]) + 5) * 60e3;
+  return 60 * 60e3;
+}
+
+async function withKeys(provider, fn) {
+  const def = PROVIDERS[provider];
+  if (!def) throw providerError(400, 'مزود غير معروف', 'unknown');
+  if (def.available === false) throw providerError(400, def.note, def.label);
+  const keys = keysFor(provider);
+  if (!keys.length) {
+    const err = new Error('مفيش مفتاح للمزود ده. ضيفه من صفحة الإعدادات.');
+    err.code = 'no_key';
+    throw err;
   }
-  if (!fmt || !data) return null;
-  return { fmt, data };
-}
-
-async function wavToMp3(wav) {
-  const parsed = parseWav(wav);
-  if (!parsed || parsed.fmt.bits !== 16) return null;
-  const { fmt, data } = parsed;
-  const ab = wav.buffer.slice(wav.byteOffset + data.start, wav.byteOffset + data.start + data.size);
-  const pcm = new Int16Array(ab);
-  const channels = fmt.channels === 2 ? 2 : 1;
-  const { Mp3Encoder } = await getLame();
-  const enc = new Mp3Encoder(channels, fmt.sampleRate, 64);
-  const block = 1152;
-  const parts = [];
-  if (channels === 1) {
-    for (let i = 0; i < pcm.length; i += block) {
-      const b = enc.encodeBuffer(pcm.subarray(i, i + block));
-      if (b.length) parts.push(Buffer.from(b));
-    }
-  } else {
-    const L = new Int16Array(block);
-    const R = new Int16Array(block);
-    for (let i = 0; i < pcm.length; i += block * 2) {
-      const n = Math.min(block, Math.floor((pcm.length - i) / 2));
-      for (let k = 0; k < n; k += 1) {
-        L[k] = pcm[i + k * 2];
-        R[k] = pcm[i + k * 2 + 1];
+  let lastErr = null;
+  for (const k of keys) {
+    try {
+      const out = await fn(k);
+      return { out, key: k };
+    } catch (e) {
+      lastErr = e;
+      if (e.code === 'quota' || e.code === 'auth') {
+        if (!k.env) keystore.cooldown(k.id, cooldownMs(e), e.message);
+        continue;
       }
-      const b = enc.encodeBuffer(L.subarray(0, n), R.subarray(0, n));
-      if (b.length) parts.push(Buffer.from(b));
+      throw e;
     }
   }
-  const tail = enc.flush();
-  if (tail.length) parts.push(Buffer.from(tail));
-  return { mp3: Buffer.concat(parts), seconds: pcm.length / channels / fmt.sampleRate };
+  const err = new Error(lastErr ? lastErr.message : 'فشل التوليد');
+  err.code = lastErr ? lastErr.code : 'other';
+  err.status = lastErr ? lastErr.status : 502;
+  throw err;
 }
 
-/* ---------- app routes (only under the secret path) ---------- */
+function describeError(e) {
+  const code = e.code || 'other';
+  if (code === 'no_key') return { code, message: e.message };
+  if (code === 'quota') return { code, message: 'الحصة المجانية خلصت على كل المفاتيح المتاحة لهذا المزود. جرب بكرة (الحصة المجانية من جوجل ١٠ طلبات في اليوم لكل مفتاح) أو ضيف مفتاح تاني من الإعدادات.', detail: e.message };
+  if (code === 'auth') return { code, message: 'المفتاح مرفوض من المزود. راجع المفتاح في الإعدادات.', detail: e.message };
+  if (code === 'bad_request') return { code, message: 'المزود رفض الطلب: ' + e.message, detail: e.message };
+  return { code, message: e.message || 'فشل التوليد', detail: e.message };
+}
+
+/* ---------- generation ---------- */
+async function synthOne({ provider, voice, style, text }) {
+  const def = PROVIDERS[provider];
+  const { out, key } = await withKeys(provider, (k) => def.synth({ secret: k.secret, text, voice, style }));
+  return { out, keyLabel: key.label };
+}
+
+async function generate({ provider, voice, style, text }) {
+  const chunks = texttools.chunkText(text, CHUNK_CHARS);
+  const wavs = [];
+  const mp3s = [];
+  let kind = null;
+  for (const chunk of chunks) {
+    const { out, keyLabel } = await synthOne({ provider, voice, style, text: chunk });
+    kind = out.kind;
+    if (out.kind === 'wav') wavs.push(out.audio);
+    else mp3s.push(out.audio);
+    if (chunks.length === 1) return { ...out, keyLabel, chunks: 1 };
+    var lastKey = keyLabel;
+  }
+  if (kind === 'wav') {
+    const merged = audio.concatWavs(wavs);
+    if (!merged) throw providerError(502, 'تعذر دمج مقاطع الصوت', provider);
+    return { audio: merged, kind: 'wav', keyLabel: lastKey, chunks: chunks.length };
+  }
+  return { audio: audio.concatMp3(mp3s), kind: 'mp3', keyLabel: lastKey, chunks: chunks.length };
+}
+
+/* ---------- routes ---------- */
 const router = express.Router();
 router.use(express.static(path.join(__dirname, 'public'), { index: 'index.html', maxAge: '1h' }));
 
-router.get('/api/info', async (req, res) => {
-  res.json({ model: MODEL, maxChars: MAX_CHARS, key: Boolean(API_KEY), voices: voiceCache.list ? voiceCache.list.length : null });
+router.get('/api/info', (req, res) => {
+  res.json({
+    maxChars: MAX_CHARS,
+    chunkChars: CHUNK_CHARS,
+    model: process.env.GEMINI_TTS_MODEL || 'gemini-3.8-flash-tts',
+    providers: providerList(),
+    envKey: Boolean(ENV_GEMINI)
+  });
+});
+
+router.get('/api/keys', (req, res) => {
+  res.json({ envGemini: Boolean(ENV_GEMINI), keys: keystore.listPublic() });
+});
+
+router.post('/api/keys', (req, res) => {
+  try {
+    const { provider, label, secret } = req.body || {};
+    if (!provider || !secret) return res.status(400).json({ error: 'المزود والمفتاح مطلوبين' });
+    if (!PROVIDERS[provider]) return res.status(400).json({ error: 'مزود غير معروف' });
+    const added = keystore.addKey(provider, label, secret);
+    res.json({ ok: true, key: added });
+  } catch (e) {
+    res.status(400).json({ error: e.message });
+  }
+});
+
+router.delete('/api/keys/:id', (req, res) => {
+  res.json({ ok: keystore.removeKey(req.params.id) });
+});
+
+router.get('/api/keystore/export', (req, res) => {
+  const blob = keystore.exportBlob();
+  if (!blob) return res.status(404).json({ error: 'مفيش مفاتيح محفوظة' });
+  res.json({ blob });
+});
+
+router.post('/api/keystore/import', (req, res) => {
+  const ok = keystore.importBlob((req.body || {}).blob);
+  res.json({ ok });
 });
 
 router.get('/api/voices', async (req, res) => {
+  const provider = String(req.query.provider || 'gemini');
+  const def = PROVIDERS[provider];
+  if (!def) return res.status(400).json({ error: 'مزود غير معروف' });
+  if (def.available === false) return res.json({ provider, count: 0, voices: [], note: def.note });
   try {
-    if (!API_KEY) return res.status(500).json({ error: 'المفتاح غير مضبوط على السيرفر' });
-    if (!voiceCache.list || Date.now() - voiceCache.at > 6 * 3600e3) {
-      voiceCache = { at: Date.now(), list: await fetchVoices() };
-    }
-    res.json({ count: voiceCache.list.length, voices: voiceCache.list });
+    const voices = await withKeys(provider, (k) => def.listVoices(k.secret));
+    res.json({ provider, count: voices.out.length, voices: voices.out });
   } catch (e) {
-    res.status(502).json({ error: 'تعذر تحميل قائمة الأصوات من Gemini', detail: String(e.message || e).slice(0, 300) });
+    const d = describeError(e);
+    res.status(502).json({ provider, error: d.message, detail: d.detail, code: d.code });
   }
 });
 
 router.post('/api/tts', async (req, res) => {
   const started = Date.now();
-  try {
-    if (!API_KEY) return res.status(500).json({ error: 'المفتاح غير مضبوط على السيرفر' });
-    const ip = (req.headers['x-forwarded-for'] || req.socket.remoteAddress || 'x').split(',')[0].trim();
-    if (!rateOk(ip)) return res.status(429).json({ error: 'تجاوزت حد التوليد المسموح في الساعة. جرب بعد شوية.' });
+  const ip = (req.headers['x-forwarded-for'] || req.socket.remoteAddress || 'x').split(',')[0].trim();
+  if (!rateOk(ip)) return res.status(429).json({ error: 'تجاوزت حد التوليد المسموح في الساعة. جرب بعد شوية.' });
+  const body = req.body || {};
+  const text = typeof body.text === 'string' ? body.text.trim() : '';
+  const style = typeof body.style === 'string' ? body.style.trim().slice(0, 200) : '';
+  if (!text) return res.status(400).json({ error: 'اكتب النص الأول.' });
+  if (text.length > MAX_CHARS) return res.status(400).json({ error: 'النص أطول من الحد (' + MAX_CHARS + ' حرف).' });
 
-    const body = req.body || {};
-    const text = typeof body.text === 'string' ? body.text.trim() : '';
-    const voice = typeof body.voice === 'string' ? body.voice.trim() : '';
-    const style = typeof body.style === 'string' ? body.style.trim().slice(0, 200) : '';
+  const targets = Array.isArray(body.targets) && body.targets.length
+    ? body.targets.slice(0, 4)
+    : [{ provider: body.provider || 'gemini', voice: body.voice }];
 
-    if (!text) return res.status(400).json({ error: 'اكتب النص الأول.' });
-    if (text.length > MAX_CHARS) return res.status(400).json({ error: 'النص أطول من الحد (' + MAX_CHARS + ' حرف).' });
-    if (!/^[A-Za-z0-9_.:-]{1,80}$/.test(voice)) return res.status(400).json({ error: 'اختر صوتاً صالحاً.' });
-
-    const item = { type: 'text', text };
-    if (style) item.annotations = [{ type: 'speech_metadata', style }];
-    const payload = {
-      model: MODEL,
-      input: [{ type: 'user_input', content: [item] }],
-      response_format: { type: 'audio' },
-      generation_config: { speech_config: [{ voice }] }
-    };
-
-    const r = await fetch(API_BASE + '/interactions', {
-      method: 'POST',
-      headers: { 'x-goog-api-key': API_KEY, 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload)
-    });
-    const raw = await r.text();
-    if (!r.ok) {
-      let msg = 'Gemini رفض الطلب (' + r.status + ')';
-      try {
-        const j = JSON.parse(raw);
-        const m = j.error && j.error.message ? j.error.message : raw.slice(0, 300);
-        msg += ': ' + m;
-      } catch (_) {
-        msg += ': ' + raw.slice(0, 300);
-      }
-      return res.status(502).json({ error: msg });
+  const results = [];
+  for (const t of targets) {
+    const provider = String(t.provider || 'gemini');
+    const voice = String(t.voice || '');
+    if (!/^[A-Za-z0-9_.:-]{1,80}$/.test(voice)) {
+      results.push({ provider, voice, ok: false, error: 'اختر صوتاً صالحاً.' });
+      continue;
     }
-
-    let audio = null;
     try {
+      const out = await generate({ provider, voice, style, text });
+      const encoded = out.kind === 'wav' ? await audio.wavToMp3(out.audio) : null;
+      const mp3 = out.kind === 'wav' ? encoded.mp3 : out.audio;
+      const seconds = encoded ? Math.round(encoded.seconds * 10) / 10 : null;
+      const wavId = out.kind === 'wav' ? putWav(out.audio) : null;
+      results.push({
+        provider,
+        voice,
+        ok: true,
+        mp3: mp3.toString('base64'),
+        bytes: mp3.length,
+        seconds,
+        wavId,
+        chunks: out.chunks,
+        keyLabel: out.keyLabel
+      });
+    } catch (e) {
+      const d = describeError(e);
+      results.push({ provider, voice, ok: false, error: d.message, code: d.code, detail: d.detail });
+    }
+  }
+
+  const anyOk = results.some((r) => r.ok);
+  const payload = { results, ms: Date.now() - started, chars: text.length };
+  if (results.length === 1 && results[0].ok) Object.assign(payload, results[0]);
+  res.status(anyOk ? 200 : 502).json(payload);
+});
+
+router.get('/api/audio/:id.wav', (req, res) => {
+  const item = wavStore.get(req.params.id);
+  if (!item) return res.status(404).type('text/plain').send('expired');
+  res.type('audio/wav').send(item.buf);
+});
+
+router.post('/api/tashkeel', async (req, res) => {
+  const text = String((req.body || {}).text || '').trim();
+  if (!text) return res.status(400).json({ error: 'اكتب النص الأول.' });
+  if (text.length > 800) return res.status(400).json({ error: 'التشكيل للنصوص القصيرة (٨٠٠ حرف).' });
+  try {
+    const { out } = await withKeys('gemini', (k) => fetch('https://generativelanguage.googleapis.com/v1beta/interactions', {
+      method: 'POST',
+      headers: { 'x-goog-api-key': k.secret, 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        model: process.env.TEXT_MODEL || 'gemini-3.8-flash',
+        input: 'شكّل النص العربي التالي بالحركات الكاملة (فتحة، ضمة، كسرة، سكون، شدّة) من غير أي شرح أو إضافات. رجّع النص المشكّل فقط:\n\n' + text
+      })
+    }).then(async (r) => {
+      const raw = await r.text();
+      if (!r.ok) throw providerError(r.status, raw, 'Gemini');
       const j = JSON.parse(raw);
-      const steps = j.steps || [];
-      for (const st of steps) {
-        if (st.type && st.type !== 'model_output') continue;
+      let outText = '';
+      for (const st of j.steps || []) {
         for (const c of st.content || []) {
-          if (c.type === 'audio' && c.data) audio = c.data;
+          if (c.type === 'text' && c.text) outText += c.text;
         }
       }
-      if (!audio && j.output_audio && j.output_audio.data) audio = j.output_audio.data;
-    } catch (e) {
-      return res.status(502).json({ error: 'رد Gemini مش مفهوم.' });
-    }
-    if (!audio) return res.status(502).json({ error: 'Gemini رجّع رد بدون صوت.' });
-
-    const wav = Buffer.from(audio, 'base64');
-    const encoded = await wavToMp3(wav);
-    if (!encoded || !encoded.mp3.length) return res.status(502).json({ error: 'تعذر تحويل الصوت إلى MP3.' });
-
-    res.json({
-      mp3: encoded.mp3.toString('base64'),
-      bytes: encoded.mp3.length,
-      seconds: Math.round(encoded.seconds * 10) / 10,
-      chars: text.length,
-      voice,
-      model: MODEL,
-      ms: Date.now() - started
-    });
+      return { text: outText.trim() };
+    }))
+    ;
+    if (!out.text) return res.status(502).json({ error: 'مفيش نتيجة من الموديل.' });
+    res.json({ text: out.text });
   } catch (e) {
-    res.status(500).json({ error: 'خطأ غير متوقع', detail: String(e.message || e).slice(0, 300) });
+    const d = describeError(e);
+    res.status(502).json({ error: d.message });
   }
 });
 
@@ -237,7 +289,7 @@ app.use('/' + ACCESS, router);
 app.use((req, res) => res.status(404).type('text/plain').send('Not found'));
 
 if (require.main === module) {
-  app.listen(PORT, () => console.log('[sawt] listening on ' + PORT + ' path=/' + ACCESS + ' model=' + MODEL));
+  app.listen(PORT, () => console.log('[sawt] listening on ' + PORT + ' path=/' + ACCESS));
 }
 
-module.exports = { app, wavToMp3, parseWav };
+module.exports = { app, audio, texttools };
