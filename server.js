@@ -88,8 +88,11 @@ setInterval(() => {
 }, 60e3).unref();
 
 /* ---------- key pools ---------- */
-function keysFor(provider) {
+function keysFor(provider, clientKey) {
   const list = [];
+  if (clientKey) {
+    list.push({ id: 'client', label: 'مفتاح العضو (من متصفحه)', secret: String(clientKey), env: true });
+  }
   if (provider === 'gemini' && ENV_GEMINI) list.push({ id: 'env', label: 'المفتاح الأساسي (السيرفر)', secret: ENV_GEMINI, env: true });
   for (const k of keystore.pool(provider)) list.push({ id: k.id, label: k.label, secret: k.secret, env: false });
   return list;
@@ -101,11 +104,11 @@ function cooldownMs(err) {
   return 60 * 60e3;
 }
 
-async function withKeys(provider, fn) {
+async function withKeys(provider, fn, clientKey) {
   const def = PROVIDERS[provider];
   if (!def) throw providerError(400, 'مزود غير معروف', 'unknown');
   if (def.available === false) throw providerError(400, def.note, def.label);
-  const keys = keysFor(provider);
+  const keys = keysFor(provider, clientKey);
   if (!keys.length) {
     const err = new Error('مفيش مفتاح للمزود ده. ضيفه من صفحة الإعدادات.');
     err.code = 'no_key';
@@ -142,28 +145,28 @@ function describeError(e) {
 }
 
 /* ---------- generation ---------- */
-async function synthOne({ provider, voice, style, text }) {
+async function synthOne({ provider, voice, style, text, clientKey }) {
   const def = PROVIDERS[provider];
-  const { out, key } = await withKeys(provider, (k) => def.synth({ secret: k.secret, text, voice, style }));
+  const { out, key } = await withKeys(provider, (k) => def.synth({ secret: k.secret, text, voice, style }), clientKey);
   return { out, keyLabel: key.label };
 }
 
-async function generate({ provider, voice, style, text }) {
+async function generate({ provider, voice, style, text, clientKey }) {
   const ck = cacheKey({ provider, voice, style, text });
   const hit = cacheGet(ck);
   if (hit) return { ...hit.value, cached: true };
-  const out = await generateUncached({ provider, voice, style, text });
+  const out = await generateUncached({ provider, voice, style, text, clientKey });
   cachePut(ck, { value: out });
   return out;
 }
 
-async function generateUncached({ provider, voice, style, text }) {
+async function generateUncached({ provider, voice, style, text, clientKey }) {
   const chunks = texttools.chunkText(text, CHUNK_CHARS);
   const wavs = [];
   const mp3s = [];
   let kind = null;
   for (const chunk of chunks) {
-    const { out, keyLabel } = await synthOne({ provider, voice, style, text: chunk });
+    const { out, keyLabel } = await synthOne({ provider, voice, style, text: chunk, clientKey });
     kind = out.kind;
     if (out.kind === 'wav') wavs.push(out.audio);
     else mp3s.push(out.audio);
@@ -210,12 +213,13 @@ router.get('/api/keys', (req, res) => {
 });
 
 router.post('/api/providers/:id/test', async (req, res) => {
+  const clientKey = (req.body || {}).key ? String(req.body.key) : '';
   const id = String(req.params.id);
   const def = PROVIDERS[id];
   if (!def || def.available === false) return res.status(400).json({ ok: false, error: 'مزود غير متاح' });
   const started = Date.now();
   try {
-    const r = await withKeys(id, (k) => def.listVoices(k.secret));
+    const r = await withKeys(id, (k) => def.listVoices(k.secret), clientKey);
     res.json({ ok: true, ms: Date.now() - started, voices: (r.out || []).length, keyLabel: r.key.label });
   } catch (e) {
     const d = describeError(e);
@@ -252,11 +256,12 @@ router.post('/api/keystore/import', (req, res) => {
 
 router.get('/api/voices', async (req, res) => {
   const provider = String(req.query.provider || 'gemini');
+  const clientKey = req.get('x-provider-key') ? String(req.get('x-provider-key')) : '';
   const def = PROVIDERS[provider];
   if (!def) return res.status(400).json({ error: 'مزود غير معروف' });
   if (def.available === false) return res.json({ provider, count: 0, voices: [], note: def.note });
   try {
-    const voices = await withKeys(provider, (k) => def.listVoices(k.secret));
+    const voices = await withKeys(provider, (k) => def.listVoices(k.secret), clientKey);
     res.json({ provider, count: voices.out.length, voices: voices.out });
   } catch (e) {
     const d = describeError(e);
@@ -287,7 +292,7 @@ router.post('/api/tts', async (req, res) => {
       continue;
     }
     try {
-      const out = await generate({ provider, voice, style, text });
+      const out = await generate({ provider, voice, style, text, clientKey: t.key ? String(t.key) : '' });
       const encoded = out.kind === 'wav' ? await audio.wavToMp3(out.audio) : null;
       const mp3 = out.kind === 'wav' ? encoded.mp3 : out.audio;
       const seconds = encoded ? Math.round(encoded.seconds * 10) / 10 : null;
