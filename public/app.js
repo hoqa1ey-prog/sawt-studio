@@ -197,7 +197,7 @@ async function generate() {
     const r = await fetch('api/tts', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ text, provider, voice, style, targets: [{ provider, voice, key: await providerKey(provider) }] })
+      body: JSON.stringify({ text, provider, voice, style, realism: $('realism').checked, targets: [{ provider, voice, key: await providerKey(provider) }] })
     });
     const j = await r.json();
     if (!r.ok || !j.results || !j.results[0] || !j.results[0].ok) {
@@ -227,6 +227,16 @@ async function generate() {
       res.keyLabel ? 'مفتاح: ' + res.keyLabel : null,
       (j.pronunciationApplied && j.pronunciationApplied.length) ? 'نطق: ' + j.pronunciationApplied.join('، ') : null
     ].filter(Boolean).join(' · ');
+    if (res.originalAudioId) {
+      $('playerBefore').src = 'api/audio/' + res.originalAudioId + '.mp3';
+      $('playerAfter').src = url;
+      $('abBox').hidden = false;
+      $('loudness').textContent = res.loudness
+        ? 'بعد التحسين: ' + res.loudness.input_i + ' LUFS (الهدف −14) · الذروة ' + res.loudness.input_tp + ' dBTP (الحد −1.5)'
+        : '';
+    } else {
+      $('abBox').hidden = true;
+    }
     $('resultCard').hidden = false;
     $('player').play().catch(() => {});
     state.current = { url, filename };
