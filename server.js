@@ -91,7 +91,8 @@ setInterval(() => {
 function keysFor(provider, clientKey) {
   const list = [];
   if (clientKey) {
-    list.push({ id: 'client', label: 'مفتاح العضو (من متصفحه)', secret: String(clientKey), env: true });
+    // مفتاح العضو بيستخدم لوحده: مفيش رجوع تلقائي لمفتاح السيرفر، عشان النتيجة متبقاش مضللة
+    return [{ id: 'client', label: 'مفتاح العضو (من متصفحه)', secret: String(clientKey), env: true }];
   }
   if (provider === 'gemini' && ENV_GEMINI) list.push({ id: 'env', label: 'المفتاح الأساسي (السيرفر)', secret: ENV_GEMINI, env: true });
   for (const k of keystore.pool(provider)) list.push({ id: k.id, label: k.label, secret: k.secret, env: false });
