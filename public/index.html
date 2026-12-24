@@ -8,7 +8,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;800&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="styles.css?v=7">
+<link rel="stylesheet" href="styles.css?v=8">
 </head>
 <body>
 <header class="top">
@@ -84,6 +84,7 @@
     </div>
 
     <div class="card">
+      <label class="check"><input type="checkbox" id="realism" checked> تحسين الواقعية بعد التوليد (تنظيف ترددات + كومبريشن ناعم + تطبيع −14 LUFS)</label>
       <div class="row between">
         <button id="generate" class="primary">توليد الصوت</button>
         <span class="small" id="genStatus"></span>
@@ -93,6 +94,14 @@
     <div class="card" id="resultCard" hidden>
       <h2>النتيجة</h2>
       <audio id="player" controls preload="metadata"></audio>
+      <div id="abBox" hidden>
+        <p class="small" style="margin:10px 0 4px">مقارنة سريعة (A/B):</p>
+        <div class="ab">
+          <div><div class="small">بعد التحسين</div><audio id="playerAfter" controls></audio></div>
+          <div><div class="small">قبل التحسين</div><audio id="playerBefore" controls></audio></div>
+        </div>
+        <p class="small" id="loudness"></p>
+      </div>
       <div class="row between">
         <span class="small" id="resultMeta">—</span>
         <span class="row" style="margin:0">
@@ -229,6 +238,6 @@
 </main>
 
 <footer class="foot"><div class="wrap small">استوديو الصوت — القانون على السبورة · أداة داخلية للفريق · <span id="footModel">—</span></div></footer>
-<script src="app.js?v=7"></script>
+<script src="app.js?v=8"></script>
 </body>
 </html>
