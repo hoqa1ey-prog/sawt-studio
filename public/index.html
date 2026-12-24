@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>استوديو الصوت العربي — أداة الفريق</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<header class="top">
+  <div class="wrap">
+    <div class="brand">
+      <span class="dot"></span>
+      <div>
+        <h1>استوديو الصوت العربي</h1>
+        <p class="sub">أداة الفريق — تحويل النص العربي إلى كلام بأصوات Gemini المصرية</p>
+      </div>
+    </div>
+    <span class="badge" id="engineBadge">المحرك: —</span>
+  </div>
+</header>
+
+<main class="wrap">
+  <section class="card">
+    <h2>١. اكتب النص</h2>
+    <textarea id="text" placeholder="اكتب أو الصق النص العربي هنا…" rows="7"></textarea>
+    <div class="row between small">
+      <span id="counter">٠ حرف</span>
+      <span id="limitHint"></span>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>٢. اختر الصوت</h2>
+    <div class="grid2">
+      <div>
+        <label for="voiceFilter">بحث في الأصوات</label>
+        <input id="voiceFilter" type="search" placeholder="مثال: رجالي، هادئ، narrator…">
+      </div>
+      <div>
+        <label for="voice">الصوت</label>
+        <select id="voice"><option value="">جارٍ تحميل الأصوات…</option></select>
+      </div>
+    </div>
+    <p class="hint" id="voiceMeta">—</p>
+  </section>
+
+  <section class="card">
+    <h2>٣. الأداء</h2>
+    <div class="grid2">
+      <div>
+        <label for="style">طابع الأداء</label>
+        <select id="style">
+          <option value="">محايد (بدون توجيه)</option>
+          <option value="warm and friendly">دافئ وودود</option>
+          <option value="calm and relaxed">هادئ ومسترخي</option>
+          <option value="cheerful and enthusiastic">متحمس ومبهج</option>
+          <option value="confident, advertisement style">إعلاني واثق</option>
+          <option value="dramatic, storytelling">درامي / حكي</option>
+          <option value="speaking slowly">بطيء وواضح</option>
+          <option value="whispered">هامس</option>
+        </select>
+      </div>
+      <div class="actions">
+        <button id="generate" class="primary">توليد الصوت</button>
+      </div>
+    </div>
+    <p class="hint">النص يُقرأ حرفيًا كما هو. علامات مثل <code>&lt;short pause&gt;</code> أو <code>&lt;sigh&gt;</code> ممكن تضيف وقفة أو تنهيدة في مكانها.</p>
+  </section>
+
+  <section class="card" id="resultCard" hidden>
+    <h2>٤. النتيجة</h2>
+    <audio id="player" controls preload="metadata"></audio>
+    <div class="row between">
+      <span class="small" id="resultMeta">—</span>
+      <a id="download" class="primary ghost" download>تنزيل MP3</a>
+    </div>
+  </section>
+
+  <section class="card" id="errorCard" hidden>
+    <p id="errorText" class="error"></p>
+  </section>
+
+  <section class="card">
+    <h2>آخر التوليدات في الجلسة</h2>
+    <ul id="history" class="history"><li class="empty">لسه مفيش توليد.</li></ul>
+  </section>
+
+  <section class="card note">
+    <h2>قبل ما تستخدم</h2>
+    <ul>
+      <li>الأداة للفريق بس: الرابط غير مُفهرس ومش المفروض يتشارك بره الفريق.</li>
+      <li>مجانية بالكامل: مفيش أي دفع ولا اشتراك. الحصة من مفتاح Google AI Studio المجاني، فممكن تهدى لو الفريق استهلك الحد اليومي.</li>
+      <li>حسب شروط جوجل للحصة المجانية: النص اللي بتكتبه ممكن تستخدمه جوجل لتحسين خدماتها — فمتكتبش بيانات شخصية أو أسرار.</li>
+      <li>السيرفر مش بيخزّن النصوص ولا الصوت؛ التحويل بيحصل في اللحظة والملف بيرجع لجهازك بس.</li>
+    </ul>
+  </section>
+</main>
+
+<footer class="foot">
+  <div class="wrap small">استوديو الصوت العربي · أداة داخلية · <span id="footModel">—</span></div>
+</footer>
+
+<script src="app.js"></script>
+</body>
+</html>
