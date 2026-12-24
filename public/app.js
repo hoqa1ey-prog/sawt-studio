@@ -88,6 +88,7 @@ async function loadInfo() {
   $('limitHint').textContent = 'الحد: ' + fmtChars(j.maxChars);
   $('footModel').textContent = j.model || '';
   sel.value = 'gemini';
+  renderCmpTargets();
   await loadVoices('gemini');
   renderProviderNote();
 }
