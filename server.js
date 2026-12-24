@@ -18,6 +18,38 @@ const ENV_GEMINI = process.env.GEMINI_API_KEY || '';
 
 keystore.load();
 
+/* ---------- keepalive: ping ourselves so the free instance stays warm ---------- */
+const SELF_URL = process.env.SELF_URL || '';
+setInterval(() => {
+  const target = SELF_URL || ('http://127.0.0.1:' + PORT + '/healthz');
+  fetch(target, { signal: AbortSignal.timeout(20000) }).catch(() => {});
+}, 10 * 60e3).unref();
+
+/* ---------- text cache (same text + voice + style + provider) ---------- */
+const cache = new Map();
+const CACHE_MAX = Number(process.env.CACHE_MAX || 200);
+function cacheKey(o) {
+  return crypto.createHash('sha256').update([o.provider, o.voice, o.style || '', o.text].join('|')).digest('hex');
+}
+function cacheGet(k) {
+  const v = cache.get(k);
+  if (!v) return null;
+  if (Date.now() - v.at > 24 * 3600e3) { cache.delete(k); return null; }
+  return v;
+}
+function cachePut(k, value) {
+  cache.set(k, { ...value, at: Date.now() });
+  if (cache.size > CACHE_MAX) cache.delete(cache.keys().next().value);
+}
+
+/* ---------- per-key daily usage ---------- */
+const DAILY_LIMIT = Number(process.env.DAILY_LIMIT || 10);
+const usage = new Map();
+function today() { return new Date().toISOString().slice(0, 10); }
+function usageKey(id) { return today() + '|' + id; }
+function usageGet(id) { return usage.get(usageKey(id)) || 0; }
+function usageInc(id) { usage.set(usageKey(id), usageGet(id) + 1); }
+
 const app = express();
 app.disable('x-powered-by');
 app.use(express.json({ limit: '1mb' }));
@@ -83,6 +115,7 @@ async function withKeys(provider, fn) {
   for (const k of keys) {
     try {
       const out = await fn(k);
+      usageInc(k.id);
       return { out, key: k };
     } catch (e) {
       lastErr = e;
@@ -116,6 +149,15 @@ async function synthOne({ provider, voice, style, text }) {
 }
 
 async function generate({ provider, voice, style, text }) {
+  const ck = cacheKey({ provider, voice, style, text });
+  const hit = cacheGet(ck);
+  if (hit) return { ...hit.value, cached: true };
+  const out = await generateUncached({ provider, voice, style, text });
+  cachePut(ck, { value: out });
+  return out;
+}
+
+async function generateUncached({ provider, voice, style, text }) {
   const chunks = texttools.chunkText(text, CHUNK_CHARS);
   const wavs = [];
   const mp3s = [];
@@ -156,7 +198,29 @@ router.get('/api/info', (req, res) => {
 });
 
 router.get('/api/keys', (req, res) => {
-  res.json({ envGemini: Boolean(ENV_GEMINI), keys: keystore.listPublic() });
+  const keys = keystore.listPublic();
+  for (const list of Object.values(keys)) {
+    for (const k of list) {
+      k.usedToday = usageGet(k.id);
+      k.dailyLimit = DAILY_LIMIT;
+      k.remainingToday = Math.max(0, DAILY_LIMIT - k.usedToday);
+    }
+  }
+  res.json({ envGemini: Boolean(ENV_GEMINI), envUsedToday: usageGet('env'), dailyLimit: DAILY_LIMIT, keys, cacheSize: cache.size });
+});
+
+router.post('/api/providers/:id/test', async (req, res) => {
+  const id = String(req.params.id);
+  const def = PROVIDERS[id];
+  if (!def || def.available === false) return res.status(400).json({ ok: false, error: 'مزود غير متاح' });
+  const started = Date.now();
+  try {
+    const r = await withKeys(id, (k) => def.listVoices(k.secret));
+    res.json({ ok: true, ms: Date.now() - started, voices: (r.out || []).length, keyLabel: r.key.label });
+  } catch (e) {
+    const d = describeError(e);
+    res.status(200).json({ ok: false, ms: Date.now() - started, error: d.message, code: d.code });
+  }
 });
 
 router.post('/api/keys', (req, res) => {
@@ -237,7 +301,8 @@ router.post('/api/tts', async (req, res) => {
         seconds,
         wavId,
         chunks: out.chunks,
-        keyLabel: out.keyLabel
+        keyLabel: out.keyLabel,
+        cached: Boolean(out.cached)
       });
     } catch (e) {
       const d = describeError(e);
