@@ -234,44 +234,55 @@ router.post('/api/script', async (req, res) => {
   const totalChars = scenes.join(' ').length;
   if (totalChars > MAX_CHARS * 4) return res.status(400).json({ error: 'السكريبت طويل أوي.' });
 
+  const results = new Array(scenes.length);
+  const conc = Math.max(1, Math.min(Number(process.env.SCENE_CONCURRENCY || 3), scenes.length));
+  let next = 0;
+  const failures = [];
+  async function worker() {
+    for (;;) {
+      const i = next;
+      next += 1;
+      if (i >= scenes.length) return;
+      const line = scenes[i];
+      const applied = pronounce.apply(line);
+      try {
+        const gen = await generate({ provider, voice, style, text: applied.text, clientKey });
+        const encoded = gen.kind === 'wav' ? await audio.wavToMp3(gen.audio) : null;
+        const mp3 = gen.kind === 'wav' ? encoded.mp3 : gen.audio;
+        let finalMp3 = mp3;
+        let loudness = null;
+        if (realismWanted && realism.available()) {
+          try {
+            const enh = await realism.enhanceToTarget(gen.kind === 'wav' ? gen.audio : mp3, gen.kind === 'wav' ? 'wav' : 'mp3');
+            finalMp3 = enh.mp3;
+            loudness = enh.measured;
+          } catch (e) { finalMp3 = mp3; }
+        }
+        const seconds = encoded ? Math.round(encoded.seconds * 10) / 10 : Math.round((finalMp3.length * 8) / 96 / 10) / 10;
+        const file = 'scene-' + String(i + 1).padStart(2, '0') + '.mp3';
+        results[i] = { index: i + 1, file, text: line, spoken: applied.text, seconds, mp3: finalMp3.toString('base64'), loudness };
+        logAdd({ member, provider, voice, chars: applied.text.length, seconds, cached: Boolean(gen.cached), scene: i + 1 });
+      } catch (e) {
+        failures.push({ scene: i + 1, message: describeError(e).message });
+      }
+    }
+  }
+  await Promise.all(Array.from({ length: conc }, () => worker()));
+  if (failures.length) {
+    failures.sort((a, b) => a.scene - b.scene);
+    return res.status(502).json({
+      error: 'وقف عند المشهد ' + failures[0].scene + ': ' + failures[0].message,
+      scenesDone: results.filter(Boolean).map((r) => ({ index: r.index, file: r.file })),
+      failed: failures
+    });
+  }
   const out = [];
   let cursor = 0;
-  for (let i = 0; i < scenes.length; i += 1) {
-    const line = scenes[i];
-    const applied = pronounce.apply(line);
-    try {
-      const gen = await generate({ provider, voice, style, text: applied.text, clientKey });
-      const encoded = gen.kind === 'wav' ? await audio.wavToMp3(gen.audio) : null;
-      const mp3 = gen.kind === 'wav' ? encoded.mp3 : gen.audio;
-      let finalMp3 = mp3;
-      let loudness = null;
-      if (realismWanted && realism.available()) {
-        try {
-          const enh = await realism.enhanceToTarget(gen.kind === 'wav' ? gen.audio : mp3, gen.kind === 'wav' ? 'wav' : 'mp3');
-          finalMp3 = enh.mp3;
-          loudness = enh.measured;
-        } catch (e) { finalMp3 = mp3; }
-      }
-      const seconds = encoded ? Math.round(encoded.seconds * 10) / 10 : Math.round((finalMp3.length * 8) / 96 / 10) / 10;
-      const start = Math.round(cursor * 10) / 10;
-      cursor += seconds;
-      const file = 'scene-' + String(i + 1).padStart(2, '0') + '.mp3';
-      out.push({
-        index: i + 1,
-        file,
-        text: line,
-        spoken: applied.text,
-        seconds,
-        start,
-        end: Math.round(cursor * 10) / 10,
-        mp3: finalMp3.toString('base64'),
-        loudness
-      });
-      logAdd({ member, provider, voice, chars: applied.text.length, seconds, cached: Boolean(gen.cached), scene: i + 1 });
-    } catch (e) {
-      const d = describeError(e);
-      return res.status(502).json({ error: 'وقف عند المشهد ' + (i + 1) + ': ' + d.message, scenesDone: out });
-    }
+  for (const r of results) {
+    r.start = Math.round(cursor * 10) / 10;
+    cursor += r.seconds;
+    r.end = Math.round(cursor * 10) / 10;
+    out.push(r);
   }
   res.json({
     scenes: out,
