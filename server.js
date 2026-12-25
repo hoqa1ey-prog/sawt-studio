@@ -10,6 +10,8 @@ const keystore = require('./lib/keystore');
 const { PROVIDERS, providerList, providerError } = require('./lib/providers');
 const pronounce = require('./lib/pronounce');
 const realism = require('./lib/realism');
+const measure = require('./lib/measure');
+const timing = require('./lib/timing');
 
 const ACCESS = (process.env.ACCESS_PATH || 'sawt').replace(/^\/+|\/+$/g, '');
 const MAX_CHARS = Number(process.env.MAX_CHARS || 1500);
@@ -110,6 +112,10 @@ function keysFor(provider, clientKey) {
   return list;
 }
 
+function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
 function cooldownMs(err) {
   const m = /retry in ([0-9]+)h([0-9]+)m/.exec(String(err && err.message));
   if (m) return (Number(m[1]) * 60 + Number(m[2]) + 5) * 60e3;
@@ -128,17 +134,24 @@ async function withKeys(provider, fn, clientKey) {
   }
   let lastErr = null;
   for (const k of keys) {
-    try {
-      const out = await fn(k);
-      usageInc(k.id);
-      return { out, key: k };
-    } catch (e) {
-      lastErr = e;
-      if (e.code === 'quota' || e.code === 'auth') {
-        if (!k.env) keystore.cooldown(k.id, cooldownMs(e), e.message);
-        continue;
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      try {
+        const out = await fn(k);
+        usageInc(k.id);
+        return { out, key: k };
+      } catch (e) {
+        lastErr = e;
+        // حصة الدقيقة (RPM): نستنى ونحاول تاني بنفس المفتاح
+        if (e.code === 'rate' && attempt < 2) {
+          await sleep(attempt === 0 ? 4500 : 10000);
+          continue;
+        }
+        if (e.code === 'quota' || e.code === 'auth' || e.code === 'rate') {
+          if (!k.env) keystore.cooldown(k.id, cooldownMs(e), e.message);
+          break;
+        }
+        throw e;
       }
-      throw e;
     }
   }
   const err = new Error(lastErr ? lastErr.message : 'فشل التوليد');
@@ -150,7 +163,8 @@ async function withKeys(provider, fn, clientKey) {
 function describeError(e) {
   const code = e.code || 'other';
   if (code === 'no_key') return { code, message: e.message };
-  if (code === 'quota') return { code, message: 'الحصة المجانية خلصت على كل المفاتيح المتاحة لهذا المزود. جرب بكرة (الحصة المجانية من جوجل ١٠ طلبات في اليوم لكل مفتاح) أو ضيف مفتاح تاني من الإعدادات.', detail: e.message };
+  if (code === 'quota') return { code, message: 'الحصة اليومية خلصت على كل المفاتيح المتاحة لهذا المزود. جرب بكرة (الحصة المجانية من جوجل ١٠ طلبات في اليوم لكل مفتاح) أو ضيف مفتاح تاني من الإعدادات.', detail: e.message };
+  if (code === 'rate') return { code, message: 'المزود رفض الطلب مؤقتًا (حد الطلبات في الدقيقة). استنى دقيقة وجرب تاني، أو قلّل عدد المشاهد في المرة.', detail: e.message };
   if (code === 'auth') return { code, message: 'المفتاح مرفوض من المزود. راجع المفتاح في الإعدادات.', detail: e.message };
   if (code === 'bad_request') return { code, message: 'المزود رفض الطلب: ' + e.message, detail: e.message };
   return { code, message: e.message || 'فشل التوليد', detail: e.message };
@@ -207,6 +221,10 @@ router.get('/api/info', (req, res) => {
     realism: realism.available(),
     maxChars: MAX_CHARS,
     chunkChars: CHUNK_CHARS,
+    maxScenes: Number(process.env.MAX_SCENES || 8),
+    sceneConcurrency: Number(process.env.SCENE_CONCURRENCY || 2),
+    cues: true,
+    tempo: { min: 0.9, max: 1.1, default: 1 },
     model: process.env.GEMINI_TTS_MODEL || 'gemini-3.8-flash-tts',
     providers: providerList(),
     envKey: Boolean(ENV_GEMINI)
@@ -235,7 +253,8 @@ router.post('/api/script', async (req, res) => {
   if (totalChars > MAX_CHARS * 4) return res.status(400).json({ error: 'السكريبت طويل أوي.' });
 
   const results = new Array(scenes.length);
-  const conc = Math.max(1, Math.min(Number(process.env.SCENE_CONCURRENCY || 3), scenes.length));
+  const conc = Math.max(1, Math.min(Number(process.env.SCENE_CONCURRENCY || 2), scenes.length));
+  const tempo = Number(body.tempo) || 1;
   let next = 0;
   const failures = [];
   async function worker() {
@@ -253,14 +272,26 @@ router.post('/api/script', async (req, res) => {
         let loudness = null;
         if (realismWanted && realism.available()) {
           try {
-            const enh = await realism.enhanceToTarget(gen.kind === 'wav' ? gen.audio : mp3, gen.kind === 'wav' ? 'wav' : 'mp3');
+            const enh = await realism.enhanceToTarget(gen.kind === 'wav' ? gen.audio : mp3, gen.kind === 'wav' ? 'wav' : 'mp3', { tempo });
             finalMp3 = enh.mp3;
             loudness = enh.measured;
           } catch (e) { finalMp3 = mp3; }
         }
-        const seconds = encoded ? Math.round(encoded.seconds * 10) / 10 : Math.round((finalMp3.length * 8) / 96 / 10) / 10;
+        // مدة حقيقية من الصوت النهائي (مش تقدير من حجم الملف) + كيوبات من مواضع الكلام الحقيقية
+        let seconds = null;
+        try { seconds = await measure.duration(finalMp3, 'mp3'); } catch (e) { seconds = null; }
+        if (seconds == null) seconds = encoded ? encoded.seconds : Math.round((finalMp3.length * 8) / 96 * 10) / 10;
+        let cues = [];
+        try {
+          const seg = await measure.speechSegments(finalMp3, 'mp3');
+          let dips = [];
+          try { dips = await measure.energyDips(finalMp3, 'mp3'); } catch (e2) { dips = []; }
+          cues = timing.buildCues(line, seg.segments, seg.total || seconds, dips);
+        } catch (e) {
+          cues = timing.buildCues(line, [], seconds);
+        }
         const file = 'scene-' + String(i + 1).padStart(2, '0') + '.mp3';
-        results[i] = { index: i + 1, file, text: line, spoken: applied.text, seconds, mp3: finalMp3.toString('base64'), loudness };
+        results[i] = { index: i + 1, file, text: line, spoken: applied.text, seconds, cues, mp3: finalMp3.toString('base64'), loudness };
         logAdd({ member, provider, voice, chars: applied.text.length, seconds, cached: Boolean(gen.cached), scene: i + 1 });
       } catch (e) {
         failures.push({ scene: i + 1, message: describeError(e).message });
@@ -279,14 +310,20 @@ router.post('/api/script', async (req, res) => {
   const out = [];
   let cursor = 0;
   for (const r of results) {
-    r.start = Math.round(cursor * 10) / 10;
+    r.start = Math.round(cursor * 1000) / 1000;
     cursor += r.seconds;
-    r.end = Math.round(cursor * 10) / 10;
+    r.end = Math.round(cursor * 1000) / 1000;
+    // كيوبات بوقت مطلق على التايم لاين كله
+    r.cues = (r.cues || []).map((c) => ({
+      start: Math.round((r.start + c.start) * 1000) / 1000,
+      end: Math.round((r.start + c.end) * 1000) / 1000,
+      text: c.text
+    }));
     out.push(r);
   }
   res.json({
     scenes: out,
-    total: Math.round(cursor * 10) / 10,
+    total: Math.round(cursor * 1000) / 1000,
     ms: Date.now() - started,
     timeline: out.map((o) => ({ scene: o.index, file: o.file, start: o.start, end: o.end, duration: o.seconds, text: o.text }))
   });
@@ -430,6 +467,7 @@ router.post('/api/tts', async (req, res) => {
 
   const applied = pronounce.apply(text);
   const spoken = applied.text;
+  const tempo = Number(body.tempo) || 1;
   const targets = Array.isArray(body.targets) && body.targets.length
     ? body.targets.slice(0, 4)
     : [{ provider: body.provider || 'gemini', voice: body.voice }];
@@ -448,13 +486,12 @@ router.post('/api/tts', async (req, res) => {
       const mp3 = out.kind === 'wav' ? encoded.mp3 : out.audio;
       const seconds = encoded ? Math.round(encoded.seconds * 10) / 10 : null;
       const wavId = out.kind === 'wav' ? putWav(out.audio) : null;
-
       let finalMp3 = mp3;
       let originalId = null;
       let loudness = null;
       if (body.realism !== false && realism.available()) {
         try {
-          const enh = await realism.enhanceToTarget(out.kind === 'wav' ? out.audio : mp3, out.kind === 'wav' ? 'wav' : 'mp3');
+          const enh = await realism.enhanceToTarget(out.kind === 'wav' ? out.audio : mp3, out.kind === 'wav' ? 'wav' : 'mp3', { tempo });
           originalId = putWav(mp3, 'audio/mpeg');
           finalMp3 = enh.mp3;
           loudness = enh.measured;
@@ -472,13 +509,27 @@ router.post('/api/tts', async (req, res) => {
         cached: Boolean(out.cached)
       });
 
+      // مدة حقيقية من الملف النهائي + كيوبات من مواضع الكلام الحقيقية
+      let realSeconds = seconds;
+      try { realSeconds = await measure.duration(finalMp3, 'mp3'); } catch (e) { /* نكمل بالمدة المعروفة */ }
+      let cues = [];
+      try {
+        const seg = await measure.speechSegments(finalMp3, 'mp3');
+        let dips = [];
+        try { dips = await measure.energyDips(finalMp3, 'mp3'); } catch (e2) { dips = []; }
+        cues = timing.buildCues(text, seg.segments, seg.total || realSeconds, dips);
+      } catch (e) {
+        cues = timing.buildCues(text, [], realSeconds);
+      }
+
       results.push({
         provider,
         voice,
         ok: true,
         mp3: finalMp3.toString('base64'),
         bytes: finalMp3.length,
-        seconds,
+        seconds: realSeconds,
+        cues,
         wavId,
         originalAudioId: originalId,
         loudness,
