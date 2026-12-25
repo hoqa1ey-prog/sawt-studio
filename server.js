@@ -213,6 +213,74 @@ router.get('/api/info', (req, res) => {
   });
 });
 
+router.post('/api/script', async (req, res) => {
+  const started = Date.now();
+  const ip = (req.headers['x-forwarded-for'] || req.socket.remoteAddress || 'x').split(',')[0].trim();
+  if (!rateOk(ip)) return res.status(429).json({ error: 'تجاوزت حد التوليد المسموح في الساعة.' });
+  const body = req.body || {};
+  const provider = String(body.provider || 'gemini');
+  const voice = String(body.voice || '');
+  const style = typeof body.style === 'string' ? body.style.trim().slice(0, 200) : '';
+  const member = String(body.member || '').slice(0, 40);
+  const realismWanted = body.realism !== false;
+  const clientKey = body.key ? String(body.key) : '';
+  const scenes = String(body.text || '')
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(Boolean)
+    .slice(0, Number(process.env.MAX_SCENES || 8));
+  if (!scenes.length) return res.status(400).json({ error: 'اكتب سطر لكل مشهد.' });
+  if (!/^[A-Za-z0-9_.:-]{1,80}$/.test(voice)) return res.status(400).json({ error: 'اختر صوتاً صالحاً.' });
+  const totalChars = scenes.join(' ').length;
+  if (totalChars > MAX_CHARS * 4) return res.status(400).json({ error: 'السكريبت طويل أوي.' });
+
+  const out = [];
+  let cursor = 0;
+  for (let i = 0; i < scenes.length; i += 1) {
+    const line = scenes[i];
+    const applied = pronounce.apply(line);
+    try {
+      const gen = await generate({ provider, voice, style, text: applied.text, clientKey });
+      const encoded = gen.kind === 'wav' ? await audio.wavToMp3(gen.audio) : null;
+      const mp3 = gen.kind === 'wav' ? encoded.mp3 : gen.audio;
+      let finalMp3 = mp3;
+      let loudness = null;
+      if (realismWanted && realism.available()) {
+        try {
+          const enh = await realism.enhanceToTarget(gen.kind === 'wav' ? gen.audio : mp3, gen.kind === 'wav' ? 'wav' : 'mp3');
+          finalMp3 = enh.mp3;
+          loudness = enh.measured;
+        } catch (e) { finalMp3 = mp3; }
+      }
+      const seconds = encoded ? Math.round(encoded.seconds * 10) / 10 : Math.round((finalMp3.length * 8) / 96 / 10) / 10;
+      const start = Math.round(cursor * 10) / 10;
+      cursor += seconds;
+      const file = 'scene-' + String(i + 1).padStart(2, '0') + '.mp3';
+      out.push({
+        index: i + 1,
+        file,
+        text: line,
+        spoken: applied.text,
+        seconds,
+        start,
+        end: Math.round(cursor * 10) / 10,
+        mp3: finalMp3.toString('base64'),
+        loudness
+      });
+      logAdd({ member, provider, voice, chars: applied.text.length, seconds, cached: Boolean(gen.cached), scene: i + 1 });
+    } catch (e) {
+      const d = describeError(e);
+      return res.status(502).json({ error: 'وقف عند المشهد ' + (i + 1) + ': ' + d.message, scenesDone: out });
+    }
+  }
+  res.json({
+    scenes: out,
+    total: Math.round(cursor * 10) / 10,
+    ms: Date.now() - started,
+    timeline: out.map((o) => ({ scene: o.index, file: o.file, start: o.start, end: o.end, duration: o.seconds, text: o.text }))
+  });
+});
+
 router.get('/api/log', (req, res) => {
   const limit = Math.min(Number(req.query.limit || 50), 200);
   res.json({ count: teamLog.length, entries: teamLog.slice(0, limit) });
