@@ -45,6 +45,14 @@ function cachePut(k, value) {
   if (cache.size > CACHE_MAX) cache.delete(cache.keys().next().value);
 }
 
+/* ---------- team log (memory only; export/import encrypted) ---------- */
+const teamLog = [];
+const LOG_MAX = Number(process.env.LOG_MAX || 500);
+function logAdd(entry) {
+  teamLog.unshift({ ...entry, ts: new Date().toISOString() });
+  if (teamLog.length > LOG_MAX) teamLog.pop();
+}
+
 /* ---------- per-key daily usage ---------- */
 const DAILY_LIMIT = Number(process.env.DAILY_LIMIT || 10);
 const usage = new Map();
@@ -205,6 +213,41 @@ router.get('/api/info', (req, res) => {
   });
 });
 
+router.get('/api/log', (req, res) => {
+  const limit = Math.min(Number(req.query.limit || 50), 200);
+  res.json({ count: teamLog.length, entries: teamLog.slice(0, limit) });
+});
+
+router.get('/api/log/export', (req, res) => {
+  try {
+    const key = crypto.createHash('sha256').update(String(process.env.KEY_SECRET || 'sawt-local')).digest();
+    const iv = crypto.randomBytes(12);
+    const cipher = crypto.createCipheriv('aes-256-gcm', key, iv);
+    const enc = Buffer.concat([cipher.update(Buffer.from(JSON.stringify(teamLog), 'utf8')), cipher.final()]);
+    res.json({ v: 1, iv: iv.toString('base64'), tag: cipher.getAuthTag().toString('base64'), data: enc.toString('base64') });
+  } catch (e) {
+    res.status(500).json({ error: 'تعذر التصدير' });
+  }
+});
+
+router.post('/api/log/import', (req, res) => {
+  try {
+    const p = req.body || {};
+    const key = crypto.createHash('sha256').update(String(process.env.KEY_SECRET || 'sawt-local')).digest();
+    const d = crypto.createDecipheriv('aes-256-gcm', key, Buffer.from(p.iv, 'base64'));
+    d.setAuthTag(Buffer.from(p.tag, 'base64'));
+    const plain = Buffer.concat([d.update(Buffer.from(p.data, 'base64')), d.final()]);
+    const rows = JSON.parse(plain.toString('utf8'));
+    if (Array.isArray(rows)) {
+      teamLog.length = 0;
+      rows.slice(0, LOG_MAX).forEach((r) => teamLog.push(r));
+    }
+    res.json({ ok: true, count: teamLog.length });
+  } catch (e) {
+    res.status(400).json({ ok: false, error: 'النسخة مش صالحة' });
+  }
+});
+
 router.get('/api/pronunciation', (req, res) => {
   res.json({ dictionary: pronounce.all(), builtin: Object.keys(pronounce.BUILTIN) });
 });
@@ -332,14 +375,23 @@ router.post('/api/tts', async (req, res) => {
       let loudness = null;
       if (body.realism !== false && realism.available()) {
         try {
-          const enh = await realism.enhance(out.kind === 'wav' ? out.audio : mp3, out.kind === 'wav' ? 'wav' : 'mp3');
+          const enh = await realism.enhanceToTarget(out.kind === 'wav' ? out.audio : mp3, out.kind === 'wav' ? 'wav' : 'mp3');
           originalId = putWav(mp3, 'audio/mpeg');
           finalMp3 = enh.mp3;
-          loudness = await realism.measure(finalMp3, 'mp3');
+          loudness = enh.measured;
         } catch (e) {
           finalMp3 = mp3;
         }
       }
+
+      logAdd({
+        member: String(body.member || '').slice(0, 40),
+        provider,
+        voice,
+        chars: spoken.length,
+        seconds,
+        cached: Boolean(out.cached)
+      });
 
       results.push({
         provider,
