@@ -210,7 +210,7 @@ async function generate() {
     const r = await fetch('api/tts', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ text, member: localStorage.getItem(LS_MEMBER) || '', provider, voice, style, realism: $('realism').checked, targets: [{ provider, voice, key: await providerKey(provider) }] })
+      body: JSON.stringify({ text, member: localStorage.getItem(LS_MEMBER) || '', provider, voice, style, tempo: Number(($('tempo') || {}).value) || 1, realism: $('realism').checked, targets: [{ provider, voice, key: await providerKey(provider) }] })
     });
     const j = await r.json();
     if (!r.ok || !j.results || !j.results[0] || !j.results[0].ok) {
@@ -933,6 +933,7 @@ async function runScript() {
         provider,
         voice,
         style,
+        tempo: Number(($('tempo') || {}).value) || 1,
         realism: $('realism').checked,
         key: await providerKey(provider)
       })
@@ -1007,11 +1008,17 @@ function downloadTimeline() {
 function downloadSrt() {
   const j = state.script;
   if (!j || !j.scenes || !j.scenes.length) return toast('مفيش مشاهد متولدة.');
-  const lines = j.scenes.map((sc, i) => {
-    const start = sc.start;
-    const end = sc.end;
-    return String(i + 1) + '\n' + srtTime(start) + ' --> ' + srtTime(end) + '\n' + sc.text + '\n';
-  });
+  // الكيوبات جاية من السيرفر بتوقيتات مقاسة من الصوت نفسه (مواضع الكلام الحقيقية)
+  const cues = [];
+  for (const sc of j.scenes) {
+    if (Array.isArray(sc.cues) && sc.cues.length) {
+      for (const c of sc.cues) cues.push({ start: c.start, end: c.end, text: c.text });
+    } else {
+      cues.push({ start: sc.start, end: sc.end, text: sc.text });
+    }
+  }
+  cues.sort((a, b) => a.start - b.start);
+  const lines = cues.map((c, i) => String(i + 1) + '\n' + srtTime(c.start) + ' --> ' + srtTime(c.end) + '\n' + c.text + '\n');
   downloadBlob(new Blob([lines.join('\n')], { type: 'text/plain;charset=utf-8' }), 'sawt-' + stamp() + '.srt');
 }
 
