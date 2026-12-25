@@ -8,7 +8,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;800&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="styles.css?v=8">
+<link rel="stylesheet" href="styles.css?v=9">
 </head>
 <body>
 <header class="top">
@@ -64,6 +64,7 @@
         <div>
           <label for="voice">الصوت</label>
           <select id="voice"><option value="">—</option></select>
+          <label class="check" style="margin-top:8px"><input type="checkbox" id="approvedOnly"> المعتمد من الفريق بس</label>
         </div>
         <div>
           <label for="style">طابع الأداء</label>
@@ -185,6 +186,19 @@
     </div>
 
     <div class="card">
+      <h2>سجل الفريق</h2>
+      <p class="hint">آخر التوليدات (مين، امتى، أي صوت، كام حرف). السجل في ذاكرة السيرفر، فبيرجع للأساس بعد أي إعادة تشغيل — صدّره لو محتاج تحتفظ بيه.</p>
+      <div class="row">
+        <button class="chip" id="logRefresh">تحديث</button>
+        <button class="chip" id="logExport">تصدير السجل</button>
+        <button class="chip" id="logImportBtn">استرجاع سجل</button>
+        <span class="small" id="logStatus"></span>
+      </div>
+      <textarea id="logBlob" rows="2" placeholder="الصق نسخة السجل المشفّرة هنا للاسترجاع…" hidden></textarea>
+      <div id="logList" class="keys"></div>
+    </div>
+
+    <div class="card">
       <h2>قاموس النطق</h2>
       <p class="hint">كلمات وأسماء بتتكتب بالطريقة الصح للنطق، وبتتطبق تلقائيًا على أي نص قبل التوليد (زي «الاستزارة» و«الشرط الجزائي» و«كلبوش»).</p>
       <div class="grid3">
@@ -238,6 +252,6 @@
 </main>
 
 <footer class="foot"><div class="wrap small">استوديو الصوت — القانون على السبورة · أداة داخلية للفريق · <span id="footModel">—</span></div></footer>
-<script src="app.js?v=8"></script>
+<script src="app.js?v=9"></script>
 </body>
 </html>
