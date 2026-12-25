@@ -892,6 +892,24 @@ function sceneBlob(scene) {
   return b64ToBlob(scene.mp3, 'audio/mpeg');
 }
 
+const LS_SCRIPTQ = 'sawt.scriptQueue.v1';
+
+function saveScriptQueue(text) {
+  try { localStorage.setItem(LS_SCRIPTQ, JSON.stringify({ text, at: Date.now() })); } catch (e) { /* ignore */ }
+}
+
+function readScriptQueue() {
+  try { return JSON.parse(localStorage.getItem(LS_SCRIPTQ) || 'null'); } catch (e) { return null; }
+}
+
+function clearScriptQueue() {
+  try { localStorage.removeItem(LS_SCRIPTQ); } catch (e) { /* ignore */ }
+}
+
+function isNetError(e) {
+  return Boolean(e) && (e.name === 'TypeError' || e.name === 'AbortError' || navigator.onLine === false);
+}
+
 async function runScript() {
   const raw = $('scriptText').value.trim();
   const provider = $('provider').value;
@@ -922,12 +940,19 @@ async function runScript() {
     const j = await r.json();
     if (!r.ok) throw new Error(j.error || 'فشل توليد المشاهد');
     state.script = j;
+    clearScriptQueue();
     renderScript(j);
     $('scriptStatus').textContent = 'خلص: ' + j.scenes.length + ' مشهد · ' + j.total + ' ث كلام · ' + (j.ms / 1000).toFixed(1) + ' ث توليد.';
   } catch (e) {
-    $('scriptErrorText').textContent = e.message || 'فشل توليد المشاهد.';
+    if (isNetError(e)) {
+      saveScriptQueue(raw);
+      $('scriptErrorText').textContent = 'النت قطع والسكريبت محفوظ في المتصفح. لما النت يرجع اضغط «ولّد المشاهد» تاني وهيكمّل من الأول.';
+      $('scriptStatus').textContent = '';
+    } else {
+      $('scriptErrorText').textContent = e.message || 'فشل توليد المشاهد.';
+      $('scriptStatus').textContent = '';
+    }
     $('scriptError').hidden = false;
-    $('scriptStatus').textContent = '';
   } finally {
     setBusy(btn, false);
   }
@@ -1026,3 +1051,25 @@ renderFreeKeys();
 addCmpTarget();
 updateCounter();
 loadInfo().catch((e) => toast('تعذر الاتصال بالسيرفر: ' + e.message));
+
+
+/* ---------------- offline tolerance ---------------- */
+(function initOffline() {
+  const q = readScriptQueue();
+  if (q && q.text) {
+    $('scriptText').value = q.text;
+    $('scriptStatus').textContent = 'فيه سكريبت محفوظ من آخر مرة النت قطع — اضغط «ولّد المشاهد» تكمّل.';
+  }
+  window.addEventListener('offline', () => {
+    if ($('scriptText').value.trim()) saveScriptQueue($('scriptText').value.trim());
+    $('scriptStatus').textContent = 'النت قطع — النص محفوظ، وكمّل لما يرجع.';
+    $('genStatus').textContent = 'النت قطع — النص في الصندوق مش هيضيع.';
+  });
+  window.addEventListener('online', () => {
+    $('scriptStatus').textContent = 'النت رجع — اضغط «ولّد المشاهد» تكمّل.';
+    $('genStatus').textContent = '';
+  });
+  $('scriptText').addEventListener('input', () => {
+    if (readScriptQueue()) clearScriptQueue();
+  });
+})();
