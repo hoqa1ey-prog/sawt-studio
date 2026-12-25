@@ -865,6 +865,131 @@ function renderProviderHelp() {
   }
 }
 
+
+/* ---------------- script / scenes ---------------- */
+function srtTime(sec) {
+  const t = Math.max(0, Number(sec) || 0);
+  const h = Math.floor(t / 3600);
+  const m = Math.floor((t % 3600) / 60);
+  const s = Math.floor(t % 60);
+  const ms = Math.round((t - Math.floor(t)) * 1000);
+  const pad = (n, w) => String(n).padStart(w || 2, '0');
+  return pad(h) + ':' + pad(m) + ':' + pad(s) + ',' + pad(ms, 3);
+}
+
+function downloadBlob(blob, filename) {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 4000);
+}
+
+function sceneBlob(scene) {
+  return b64ToBlob(scene.mp3, 'audio/mpeg');
+}
+
+async function runScript() {
+  const raw = $('scriptText').value.trim();
+  const provider = $('provider').value;
+  const voice = $('voice').value;
+  const style = $('style').value;
+  if (!raw) return toast('اكتب سطر لكل مشهد.');
+  if (!voice) return toast('اختار صوت من تبويب «توليد» الأول.');
+  const lines = raw.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+  if (lines.length > 8) return toast('الحد الأقصى ٨ مشاهد في المرة.');
+  $('scriptError').hidden = true;
+  const btn = $('scriptGo');
+  setBusy(btn, true);
+  $('scriptStatus').textContent = 'بيولّد ' + lines.length + ' مشهد… كل مشهد طلب لوحده، فاستنى شوية.';
+  try {
+    const r = await fetch('api/script', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        text: raw,
+        member: localStorage.getItem(LS_MEMBER) || '',
+        provider,
+        voice,
+        style,
+        realism: $('realism').checked,
+        key: await providerKey(provider)
+      })
+    });
+    const j = await r.json();
+    if (!r.ok) throw new Error(j.error || 'فشل توليد المشاهد');
+    state.script = j;
+    renderScript(j);
+    $('scriptStatus').textContent = 'خلص: ' + j.scenes.length + ' مشهد · ' + j.total + ' ث كلام · ' + (j.ms / 1000).toFixed(1) + ' ث توليد.';
+  } catch (e) {
+    $('scriptErrorText').textContent = e.message || 'فشل توليد المشاهد.';
+    $('scriptError').hidden = false;
+    $('scriptStatus').textContent = '';
+  } finally {
+    setBusy(btn, false);
+  }
+}
+
+function renderScript(j) {
+  const box = $('scriptList');
+  box.innerHTML = '';
+  for (const sc of j.scenes) {
+    const row = document.createElement('div');
+    row.className = 'help-row';
+    const url = URL.createObjectURL(sceneBlob(sc));
+    row.innerHTML = '<strong>' + esc(sc.file) + '</strong> <span class="small">' + sc.seconds + ' ث · ' +
+      sc.start + '→' + sc.end + ' ث</span>' +
+      (sc.loudness ? ' <span class="small">' + sc.loudness.input_i + ' LUFS</span>' : '') +
+      '<div class="small">' + esc(sc.text) + '</div>' +
+      (sc.spoken && sc.spoken !== sc.text ? '<div class="small">نطق: ' + esc(sc.spoken) + '</div>' : '');
+    const audio = document.createElement('audio');
+    audio.controls = true;
+    audio.src = url;
+    audio.style.width = '100%';
+    audio.style.marginTop = '6px';
+    const dl = document.createElement('a');
+    dl.href = url;
+    dl.download = sc.file;
+    dl.className = 'chip';
+    dl.textContent = 'تنزيل ' + sc.file;
+    dl.style.display = 'inline-block';
+    dl.style.marginTop = '6px';
+    row.appendChild(audio);
+    row.appendChild(dl);
+    box.appendChild(row);
+  }
+  $('scriptResult').hidden = false;
+}
+
+function downloadAllScenes() {
+  const j = state.script;
+  if (!j || !j.scenes || !j.scenes.length) return toast('مفيش مشاهد متولدة.');
+  j.scenes.forEach((sc, i) => {
+    setTimeout(() => downloadBlob(sceneBlob(sc), sc.file), i * 350);
+  });
+}
+
+function downloadTimeline() {
+  const j = state.script;
+  if (!j || !j.timeline) return toast('مفيش تايم لاين.');
+  const body = JSON.stringify({ total: j.total, scenes: j.timeline }, null, 2);
+  downloadBlob(new Blob([body], { type: 'application/json' }), 'timeline-' + stamp() + '.json');
+}
+
+function downloadSrt() {
+  const j = state.script;
+  if (!j || !j.scenes || !j.scenes.length) return toast('مفيش مشاهد متولدة.');
+  const lines = j.scenes.map((sc, i) => {
+    const start = sc.start;
+    const end = sc.end;
+    return String(i + 1) + '\n' + srtTime(start) + ' --> ' + srtTime(end) + '\n' + sc.text + '\n';
+  });
+  downloadBlob(new Blob([lines.join('\n')], { type: 'text/plain;charset=utf-8' }), 'sawt-' + stamp() + '.srt');
+}
+
 /* ---------------- wiring ---------------- */
 $('text').addEventListener('input', updateCounter);
 $('voiceFilter').addEventListener('input', fillVoices);
