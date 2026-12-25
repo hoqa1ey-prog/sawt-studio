@@ -4,6 +4,13 @@ const $ = (id) => document.getElementById(id);
 const AR = new Intl.NumberFormat('ar-EG');
 const STORE_HIST = 'sawt.history.v1';
 
+const APPROVED = {
+  'ar-eg-advisor-6': 'دكتور ٣٢ — واثق',
+  'ar-eg-podcaster-3': 'مذيع بودكاست ٤٥ — عميق',
+  'ar-eg-storyteller-2': 'راوي ٣٩ — دافي',
+  'ar-eg-storyteller-4': 'راوية ٣٨ — مباشرة'
+};
+
 const state = {
   info: null,
   providers: [],
@@ -39,7 +46,7 @@ function providerLabel(id) {
 function showTab(name) {
   for (const t of document.querySelectorAll('.tab')) t.classList.toggle('active', t.dataset.tab === name);
   for (const p of document.querySelectorAll('.panel')) p.hidden = p.id !== 'panel-' + name;
-  if (name === 'settings') { loadKeys(); renderFreeKeys(); loadPronunciation(); }
+  if (name === 'settings') { loadKeys(); renderFreeKeys(); loadPronunciation(); loadLog(); }
   if (name === 'help') renderProviderHelp();
 }
 $('tabs').addEventListener('click', (e) => {
@@ -121,6 +128,7 @@ async function loadVoices(provider) {
 }
 
 function voiceOptionLabel(v) {
+  if (APPROVED[v.id]) return '⭐ ' + APPROVED[v.id] + ' (' + v.name + ')';
   const bits = [v.name];
   if (v.gender) bits.push(v.gender === 'male' ? 'رجالي' : v.gender === 'female' ? 'نسائي' : v.gender);
   return bits.join(' — ');
@@ -130,7 +138,12 @@ function fillVoices() {
   const provider = $('provider').value;
   const list = state.voices[provider] || [];
   const q = ($('voiceFilter').value || '').trim().toLowerCase();
-  const filtered = list.filter((v) => !q || [v.name, v.id, v.gender, v.pitch, v.accent, v.description].join(' ').toLowerCase().includes(q));
+  const approvedOnly = $('approvedOnly') && $('approvedOnly').checked && provider === 'gemini';
+  let filtered = list.filter((v) => !q || [v.name, v.id, v.gender, v.pitch, v.accent, v.description].join(' ').toLowerCase().includes(q));
+  if (approvedOnly) filtered = filtered.filter((v) => APPROVED[v.id]);
+  if (provider === 'gemini') {
+    filtered = filtered.slice().sort((a, b) => (APPROVED[b.id] ? 1 : 0) - (APPROVED[a.id] ? 1 : 0));
+  }
   const sel = $('voice');
   sel.innerHTML = '';
   if (!filtered.length) {
@@ -197,7 +210,7 @@ async function generate() {
     const r = await fetch('api/tts', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ text, provider, voice, style, realism: $('realism').checked, targets: [{ provider, voice, key: await providerKey(provider) }] })
+      body: JSON.stringify({ text, member: localStorage.getItem(LS_MEMBER) || '', provider, voice, style, realism: $('realism').checked, targets: [{ provider, voice, key: await providerKey(provider) }] })
     });
     const j = await r.json();
     if (!r.ok || !j.results || !j.results[0] || !j.results[0].ok) {
@@ -658,6 +671,53 @@ const FREE_KEYS = [
   }
 ];
 
+async function loadLog() {
+  try {
+    const j = await fetchJson('api/log?limit=25', 2);
+    const box = $('logList');
+    box.innerHTML = '';
+    if (!j.entries || !j.entries.length) {
+      const p = document.createElement('p');
+      p.className = 'small';
+      p.textContent = 'مفيش توليدات مسجلة بعد.';
+      box.appendChild(p);
+      return;
+    }
+    for (const e of j.entries) {
+      const row = document.createElement('div');
+      row.className = 'key-row';
+      row.innerHTML = '<span>' + esc(e.member || 'بدون كود') + ' · ' + esc(providerLabel(e.provider)) + ' · ' + esc(e.voice) +
+        '</span><span class="small">' + esc((e.chars || 0) + ' حرف · ' + (e.seconds || '?') + ' ث · ' + new Date(e.ts).toLocaleString('ar-EG')) + (e.cached ? ' · من الكاش' : '') + '</span>';
+      box.appendChild(row);
+    }
+    $('logStatus').textContent = 'إجمالي ' + j.count + ' توليد.';
+  } catch (e) {
+    $('logStatus').textContent = 'تعذر تحميل السجل.';
+  }
+}
+
+async function exportLog() {
+  const r = await fetch('api/log/export');
+  const j = await r.json();
+  if (!r.ok) { $('logStatus').textContent = j.error || 'تعذر'; return; }
+  $('logBlob').hidden = false;
+  $('logBlob').value = JSON.stringify(j);
+  $('logStatus').textContent = 'انسخ النص ده واحتفظ بيه.';
+}
+
+async function importLog() {
+  const raw = $('logBlob').value.trim();
+  if (!raw) { $('logStatus').textContent = 'الصق النسخة الأول.'; return; }
+  try {
+    const r = await fetch('api/log/import', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: raw });
+    const j = await r.json();
+    $('logStatus').textContent = j.ok ? 'اتسترجع: ' + j.count + ' توليد.' : (j.error || 'فشل');
+    if (j.ok) loadLog();
+  } catch (e) {
+    $('logStatus').textContent = 'النسخة مش صالحة.';
+  }
+}
+
 async function loadPronunciation() {
   try {
     const j = await fetchJson('api/pronunciation', 2);
@@ -827,6 +887,10 @@ $('cmpGo').addEventListener('click', runCompare);
 $('keyAdd').addEventListener('click', addKey);
 $('saveMember').addEventListener('click', saveMember);
 $('prAdd').addEventListener('click', addPronunciation);
+$('logRefresh').addEventListener('click', loadLog);
+$('logExport').addEventListener('click', exportLog);
+$('logImportBtn').addEventListener('click', importLog);
+$('approvedOnly').addEventListener('change', fillVoices);
 loadHistory();
 initMember().then(loadKeys);
 renderFreeKeys();
