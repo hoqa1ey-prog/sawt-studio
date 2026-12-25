@@ -2,25 +2,23 @@
 <html lang="ar" dir="rtl">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0f6b5f">
 <meta name="robots" content="noindex, nofollow">
 <title>استوديو الصوت — القانون على السبورة</title>
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;800&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="styles.css?v=12">
+<link rel="stylesheet" href="styles.css?v=13">
 </head>
 <body>
 <header class="top">
-  <div class="wrap">
+  <div class="wrap toprow">
     <div class="brand">
-      <span class="dot"></span>
-      <div>
-        <h1>استوديو الصوت — القانون على السبورة</h1>
-        <p class="sub">أداة صوت فريق القانون على السبورة</p>
+      <span class="dot" aria-hidden="true"></span>
+      <div class="brandtext">
+        <h1>استوديو الصوت</h1>
+        <p class="sub">القانون على السبورة</p>
       </div>
     </div>
-    <nav class="tabs" id="tabs">
+    <nav class="tabs" id="tabs" aria-label="أقسام الأداة">
       <button class="tab active" data-tab="gen">توليد</button>
       <button class="tab" data-tab="compare">مقارنة</button>
       <button class="tab" data-tab="script">سكريبت</button>
@@ -35,22 +33,27 @@
   <!-- ============ توليد ============ -->
   <section class="panel" id="panel-gen">
     <div class="card">
-      <h2>١. اكتب النص</h2>
-      <textarea id="text" placeholder="اكتب أو الصق النص العربي هنا…" rows="7"></textarea>
-      <div class="row between small">
-        <span id="counter">٠ حرف</span>
-        <span id="limitHint"></span>
+      <div class="cardhead">
+        <h2>النص</h2>
+        <span class="small" id="limitHint"></span>
       </div>
-      <div class="row helpers">
-        <button class="chip" id="btnTashkeel" title="يستخدم موديل نصي من Gemini — مش من حصة الصوت">تشكيل آلي</button>
-        <button class="chip" id="btnNumbers" title="يحوّل الأرقام لكلام عشان النطق يبقى صح">الأرقام → كلام</button>
-        <button class="chip" id="btnClear">مسح</button>
-        <span class="small" id="helperNote"></span>
+      <textarea id="text" placeholder="اكتب أو الصق النص العربي هنا…" rows="6"></textarea>
+      <div class="row between tight">
+        <div class="row helpers">
+          <button class="chip" id="btnTashkeel" title="يستخدم موديل نصي من Gemini — مش من حصة الصوت">تشكيل آلي</button>
+          <button class="chip" id="btnNumbers" title="يحوّل الأرقام لكلام عشان النطق يبقى صح">الأرقام → كلام</button>
+          <button class="chip" id="btnClear">مسح</button>
+        </div>
+        <span class="small" id="counter">٠ حرف</span>
       </div>
+      <p class="small" id="helperNote"></p>
     </div>
 
     <div class="card">
-      <h2>٢. اختر المزود والصوت</h2>
+      <div class="cardhead">
+        <h2>الصوت</h2>
+        <label class="check inline"><input type="checkbox" id="approvedOnly"> المعتمد بس</label>
+      </div>
       <div class="grid2">
         <div>
           <label for="provider">المزود</label>
@@ -61,11 +64,10 @@
           <input id="voiceFilter" type="search" placeholder="مثال: رجالي، دكتور، narrator…">
         </div>
       </div>
-      <div class="grid2" style="margin-top:12px">
+      <div class="grid2 mt">
         <div>
           <label for="voice">الصوت</label>
           <select id="voice"><option value="">—</option></select>
-          <label class="check" style="margin-top:8px"><input type="checkbox" id="approvedOnly"> المعتمد من الفريق بس</label>
         </div>
         <div>
           <label for="style">طابع الأداء</label>
@@ -81,23 +83,38 @@
           </select>
         </div>
       </div>
+      <div class="grid2 mt">
+        <div>
+          <label for="tempo">السرعة والإيقاع</label>
+          <select id="tempo">
+            <option value="0.9">أبطأ شوية (٠٫٩٠)</option>
+            <option value="0.95">هادي (٠٫٩٥)</option>
+            <option value="1" selected>طبيعي (١٫٠٠)</option>
+            <option value="1.05">أسرع شوية (١٫٠٥)</option>
+            <option value="1.1">سريع (١٫١٠)</option>
+          </select>
+        </div>
+        <div class="checkwrap">
+          <label class="check"><input type="checkbox" id="realism" checked> تحسين الصوت بعد التوليد (تنظيف + وقفات طبيعية + ‎−14 LUFS)</label>
+        </div>
+      </div>
       <p class="hint" id="voiceMeta">—</p>
       <p class="hint" id="providerNote"></p>
     </div>
 
-    <div class="card">
-      <label class="check"><input type="checkbox" id="realism" checked> تحسين الواقعية بعد التوليد (تنظيف ترددات + كومبريشن ناعم + تطبيع −14 LUFS)</label>
-      <div class="row between">
-        <button id="generate" class="primary">توليد الصوت</button>
-        <span class="small" id="genStatus"></span>
-      </div>
+    <div class="actionbar">
+      <button id="generate" class="primary wide">توليد الصوت</button>
+      <span class="small" id="genStatus"></span>
     </div>
 
     <div class="card" id="resultCard" hidden>
-      <h2>النتيجة</h2>
+      <div class="cardhead">
+        <h2>النتيجة</h2>
+      </div>
       <audio id="player" controls preload="metadata"></audio>
+      <p class="small resultmeta" id="resultMeta">—</p>
       <div id="abBox" hidden>
-        <p class="small" style="margin:10px 0 4px">مقارنة سريعة (A/B):</p>
+        <p class="small">مقارنة سريعة (A/B):</p>
         <div class="ab">
           <div><div class="small">بعد التحسين</div><audio id="playerAfter" controls></audio></div>
           <div><div class="small">قبل التحسين</div><audio id="playerBefore" controls></audio></div>
@@ -105,32 +122,31 @@
         <p class="small" id="loudness"></p>
       </div>
       <div class="row between">
-        <span class="small" id="resultMeta">—</span>
-        <span class="row" style="margin:0">
+        <span class="row">
           <a id="downloadMp3" class="primary ghost" download>تنزيل MP3</a>
           <a id="downloadWav" class="primary ghost" download hidden>تنزيل WAV</a>
         </span>
       </div>
     </div>
 
-    <div class="card" id="errorCard" hidden><p id="errorText" class="error"></p></div>
+    <div class="card errorcard" id="errorCard" hidden><p id="errorText" class="error"></p></div>
 
-    <div class="card">
-      <div class="row between">
-        <h2 style="margin:0">المشاريع والتوليدات المحفوظة</h2>
-        <button class="chip" id="btnClearHistory">مسح الكل</button>
-      </div>
+    <details class="card" id="historyCard">
+      <summary class="cardhead">
+        <h2>المشاريع والتوليدات المحفوظة</h2>
+      </summary>
       <ul id="history" class="history"><li class="empty">لسه مفيش حاجة محفوظة.</li></ul>
+      <div class="row"><button class="chip" id="btnClearHistory" type="button">مسح الكل</button></div>
       <p class="small">المحفوظ عندك في المتصفح: النص والإعدادات بس (بدون صوت). تقدر ترجع لأي واحدة وتولّدها تاني.</p>
-    </div>
+    </details>
   </section>
 
   <!-- ============ مقارنة ============ -->
   <section class="panel" id="panel-compare" hidden>
     <div class="card">
-      <h2>قارن نفس الجملة على أكتر من صوت</h2>
+      <div class="cardhead"><h2>قارن نفس الجملة على أكتر من صوت</h2></div>
       <p class="hint">اكتب النص مرة واحدة، واختار لحد ٤ تركيبات (مزود + صوت). كل توليد بياخد من حصة المزود، فخليها ٢–٣ في المرة.</p>
-      <textarea id="cmpText" placeholder="النص اللي هيتقارن…" rows="4"></textarea>
+      <textarea id="cmpText" placeholder="النص اللي هيتقارن…" rows="3"></textarea>
       <div id="cmpTargets" class="cmp-targets"></div>
       <div class="row">
         <button class="chip" id="cmpAdd">+ أضف صوت للمقارنة</button>
@@ -139,18 +155,18 @@
       </div>
     </div>
     <div class="card" id="cmpResults" hidden>
-      <h2>النتايج جنب بعض</h2>
+      <div class="cardhead"><h2>النتايج جنب بعض</h2></div>
       <div id="cmpList" class="cmp-list"></div>
     </div>
-    <div class="card" id="cmpError" hidden><p class="error" id="cmpErrorText"></p></div>
+    <div class="card errorcard" id="cmpError" hidden><p class="error" id="cmpErrorText"></p></div>
   </section>
 
   <!-- ============ سكريبت ============ -->
   <section class="panel" id="panel-script" hidden>
     <div class="card">
-      <h2>توليد بالسكريبت (سطر لكل مشهد)</h2>
-      <p class="hint">كل سطر بيتولّد لوحده ويتنزّل باسم scene-01.mp3 وscene-02.mp3…، ومعاهم ملف تايم لاين. كل مشهد بياخد طلب من حصة المزود، فخليها ٨ مشاهد كحد أقصى في المرة.</p>
-      <textarea id="scriptText" rows="8" placeholder="المشهد الأول: الجملة اللي هتتقال&#10;المشهد الثاني: الجملة اللي هتتقال"></textarea>
+      <div class="cardhead"><h2>توليد بالسكريبت (سطر لكل مشهد)</h2></div>
+      <p class="hint">كل سطر بيتولّد لوحده ويتنزّل باسم scene-01.mp3 وscene-02.mp3…، ومعاهم تايم لاين و SRT بتوقيتات مقاسة من الصوت نفسه.</p>
+      <textarea id="scriptText" rows="7" placeholder="المشهد الأول: الجملة اللي هتتقال&#10;المشهد الثاني: الجملة اللي هتتقال"></textarea>
       <p class="small" id="scriptVoiceHint">هيستخدم الصوت والإعدادات المختارة في تبويب «توليد».</p>
       <div class="row">
         <button class="primary" id="scriptGo">ولّد المشاهد</button>
@@ -158,23 +174,23 @@
       </div>
     </div>
     <div class="card" id="scriptResult" hidden>
-      <div class="row between">
-        <h2 style="margin:0">المشاهد</h2>
-        <span class="row" style="margin:0">
-          <button class="chip" id="dlAll">تنزيل كل المشاهد</button>
-          <button class="chip" id="dlTimeline">تنزيل التايم لاين (JSON)</button>
-          <button class="chip" id="dlSrt">تنزيل SRT (تقديري)</button>
-        </span>
+      <div class="cardhead">
+        <h2>المشاهد</h2>
+      </div>
+      <div class="row">
+        <button class="chip" id="dlAll">تنزيل كل المشاهد</button>
+        <button class="chip" id="dlTimeline">تنزيل التايم لاين (JSON)</button>
+        <button class="chip" id="dlSrt">تنزيل SRT (من الصوت)</button>
       </div>
       <div id="scriptList" class="keys"></div>
     </div>
-    <div class="card" id="scriptError" hidden><p class="error" id="scriptErrorText"></p></div>
+    <div class="card errorcard" id="scriptError" hidden><p class="error" id="scriptErrorText"></p></div>
   </section>
 
   <!-- ============ الإعدادات ============ -->
   <section class="panel" id="panel-settings" hidden>
     <div class="card">
-      <h2>كود العضو</h2>
+      <div class="cardhead"><h2>كود العضو</h2></div>
       <p class="hint">كود بسيط تعرفه أنت وفريقك (مش بيانات شخصية). بيستخدم لتشفير مفاتيحك في المتصفح ده، وبيظهر في سجل الفريق عشان تعرفوا مين ولّد إيه.</p>
       <div class="grid2">
         <div>
@@ -189,7 +205,7 @@
     </div>
 
     <div class="card">
-      <h2>مفاتيح المزودين (في متصفحك أنت)</h2>
+      <div class="cardhead"><h2>مفاتيح المزودين (في متصفحك أنت)</h2></div>
       <p class="hint">مفاتيحك بتتخزن مشفّرة في المتصفح ده بس، وبتتبعت للسيرفر في الطلب نفسه عشان يستخدمها في اللحظة — مش بتتكتب على أي قرص ومش بتظهر في أي لوج. المفتاح الأساسي لـGemini موجود في السيرفر ومش محتاج تضيفه.</p>
       <div class="grid3">
         <div>
@@ -213,7 +229,7 @@
     </div>
 
     <div class="card">
-      <h2>سجل الفريق</h2>
+      <div class="cardhead"><h2>سجل الفريق</h2></div>
       <p class="hint">آخر التوليدات (مين، امتى، أي صوت، كام حرف). السجل في ذاكرة السيرفر، فبيرجع للأساس بعد أي إعادة تشغيل — صدّره لو محتاج تحتفظ بيه.</p>
       <div class="row">
         <button class="chip" id="logRefresh">تحديث</button>
@@ -226,7 +242,7 @@
     </div>
 
     <div class="card">
-      <h2>قاموس النطق</h2>
+      <div class="cardhead"><h2>قاموس النطق</h2></div>
       <p class="hint">كلمات وأسماء بتتكتب بالطريقة الصح للنطق، وبتتطبق تلقائيًا على أي نص قبل التوليد (زي «الاستزارة» و«الشرط الجزائي» و«كلبوش»).</p>
       <div class="grid3">
         <div>
@@ -246,7 +262,7 @@
     </div>
 
     <div class="card">
-      <h2>إزاي تعمل مفتاح مجاني</h2>
+      <div class="cardhead"><h2>إزاي تعمل مفتاح مجاني</h2></div>
       <div id="freeKeys"></div>
     </div>
   </section>
@@ -254,7 +270,7 @@
   <!-- ============ مساعدة ============ -->
   <section class="panel" id="panel-help" hidden>
     <div class="card">
-      <h2>إزاي تستخدمها في ٣ خطوات</h2>
+      <div class="cardhead"><h2>إزاي تستخدمها في ٣ خطوات</h2></div>
       <ol class="steps">
         <li>اكتب النص في المربع. لو فيه أرقام (زي «المادة ٧٧»)، دوس «الأرقام → كلام» عشان تتقرا صح.</li>
         <li>اختار المزود والصوت. أسماء الأصوات إنجليزي، لكن كلها بتهجّي مصري — استخدم البحث واكتب «رجالي» أو «دكتور».</li>
@@ -262,23 +278,24 @@
       </ol>
     </div>
     <div class="card">
-      <h2>حدود لازم تعرفها</h2>
+      <div class="cardhead"><h2>حدود لازم تعرفها</h2></div>
       <ul class="steps">
-        <li>Gemini المجاني: <strong>١٠ طلبات توليد في اليوم لكل مفتاح</strong>. عشان كده الأداة بتدعم أكتر من مفتاح وبتنقل بينهم لواحد فاضي.</li>
+        <li>Gemini المجاني: <strong>١٠ طلبات توليد في اليوم لكل مفتاح</strong>، وفيه كمان حد للطلبات في الدقيقة. الأداة بتستنى وتعيد المحاولة لوحدها لو الحد كان دقيقة، وبتنقل لمفتاح تاني لو الحصة اليومية خلصت.</li>
         <li>حسب شروط جوجل للحصة المجانية، النص ممكن تستخدمه جوجل لتحسين خدماتها — ممنوع بيانات شخصية أو أسرار.</li>
         <li>السيرفر مش بيخزّن النصوص ولا الصوت. اللي بيتحفظ في متصفحك: النص والإعدادات بس.</li>
         <li>النص الطويل بيتقسم تلقائيًا وبيتجمّع في ملف واحد، بس كل جزء بياخد طلب من الحصة.</li>
         <li>السيرفر المجاني بينام بعد ربع ساعة خمول، فأول طلب بعد النوم ممكن ياخد لحد دقيقة.</li>
+        <li>ملفات الـSRT بتتولد من مواضع الكلام الحقيقية في الصوت (مش تقدير بالتساوي)؛ التوقيت على مستوى الكلمة محتاج تفريغ آلي مش متاح مجانًا هنا.</li>
       </ul>
     </div>
     <div class="card">
-      <h2>المزودين</h2>
+      <div class="cardhead"><h2>المزودين</h2></div>
       <div id="providerHelp"></div>
     </div>
   </section>
 </main>
 
 <footer class="foot"><div class="wrap small">استوديو الصوت — القانون على السبورة · أداة داخلية للفريق · <span id="footModel">—</span></div></footer>
-<script src="app.js?v=12"></script>
+<script src="app.js?v=13"></script>
 </body>
 </html>
