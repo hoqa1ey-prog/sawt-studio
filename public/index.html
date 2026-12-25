@@ -8,7 +8,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;800&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="styles.css?v=9">
+<link rel="stylesheet" href="styles.css?v=10">
 </head>
 <body>
 <header class="top">
@@ -23,6 +23,7 @@
     <nav class="tabs" id="tabs">
       <button class="tab active" data-tab="gen">توليد</button>
       <button class="tab" data-tab="compare">مقارنة</button>
+      <button class="tab" data-tab="script">سكريبت</button>
       <button class="tab" data-tab="settings">الإعدادات</button>
       <button class="tab" data-tab="help">مساعدة</button>
     </nav>
@@ -144,6 +145,32 @@
     <div class="card" id="cmpError" hidden><p class="error" id="cmpErrorText"></p></div>
   </section>
 
+  <!-- ============ سكريبت ============ -->
+  <section class="panel" id="panel-script" hidden>
+    <div class="card">
+      <h2>توليد بالسكريبت (سطر لكل مشهد)</h2>
+      <p class="hint">كل سطر بيتولّد لوحده ويتنزّل باسم scene-01.mp3 وscene-02.mp3…، ومعاهم ملف تايم لاين. كل مشهد بياخد طلب من حصة المزود، فخليها ٨ مشاهد كحد أقصى في المرة.</p>
+      <textarea id="scriptText" rows="8" placeholder="المشهد الأول: الجملة اللي هتتقال&#10;المشهد الثاني: الجملة اللي هتتقال"></textarea>
+      <p class="small" id="scriptVoiceHint">هيستخدم الصوت والإعدادات المختارة في تبويب «توليد».</p>
+      <div class="row">
+        <button class="primary" id="scriptGo">ولّد المشاهد</button>
+        <span class="small" id="scriptStatus"></span>
+      </div>
+    </div>
+    <div class="card" id="scriptResult" hidden>
+      <div class="row between">
+        <h2 style="margin:0">المشاهد</h2>
+        <span class="row" style="margin:0">
+          <button class="chip" id="dlAll">تنزيل كل المشاهد</button>
+          <button class="chip" id="dlTimeline">تنزيل التايم لاين (JSON)</button>
+          <button class="chip" id="dlSrt">تنزيل SRT (تقديري)</button>
+        </span>
+      </div>
+      <div id="scriptList" class="keys"></div>
+    </div>
+    <div class="card" id="scriptError" hidden><p class="error" id="scriptErrorText"></p></div>
+  </section>
+
   <!-- ============ الإعدادات ============ -->
   <section class="panel" id="panel-settings" hidden>
     <div class="card">
@@ -252,6 +279,6 @@
 </main>
 
 <footer class="foot"><div class="wrap small">استوديو الصوت — القانون على السبورة · أداة داخلية للفريق · <span id="footModel">—</span></div></footer>
-<script src="app.js?v=9"></script>
+<script src="app.js?v=10"></script>
 </body>
 </html>
